@@ -20,12 +20,29 @@ import { classNames, formatPercent } from '@/utils';
 const CHART_COLORS = ['#0F4C5C', '#3A91A2', '#D4A574', '#E8923C', '#2D8A53', '#C94A4A', '#6B7280', '#ADB5BD'];
 
 export default function Reports() {
-  const { storeRankings, doctorRankings, monthlyReport, generateReportFile } = useAppStore();
+  const {
+    storeRankings,
+    doctorRankings,
+    monthlyReport,
+    generateReportFile,
+    setCurrentMonth,
+    getReportByMonth,
+  } = useAppStore();
   const [activeTab, setActiveTab] = useState<'ranking' | 'report'>('ranking');
   const [rankType, setRankType] = useState<'store' | 'doctor'>('store');
   const [selectedMonth, setSelectedMonth] = useState('2026-06');
 
   const rankings = rankType === 'store' ? storeRankings : doctorRankings;
+  const currentReport = getReportByMonth(selectedMonth);
+  const monthLabel = (() => {
+    const [y, m] = selectedMonth.split('-');
+    return `${y}年${parseInt(m)}月`;
+  })();
+
+  const handleMonthChange = (month: string) => {
+    setSelectedMonth(month);
+    setCurrentMonth(month);
+  };
 
   const handleExportReport = () => {
     const { content, filename } = generateReportFile(selectedMonth);
@@ -64,7 +81,7 @@ export default function Reports() {
           <div className="relative">
             <select
               value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
+              onChange={(e) => handleMonthChange(e.target.value)}
               className="appearance-none pl-3 pr-9 py-2 text-sm border border-ink-200 rounded-sm focus:outline-none focus:border-primary-400 bg-white cursor-pointer"
             >
               <option value="2026-06">2026年6月</option>
@@ -259,26 +276,50 @@ export default function Reports() {
         </div>
       ) : (
         <div className="space-y-5">
+          <div className="card-static p-5 bg-gradient-to-r from-primary-50 via-white to-accent-50/50 flex items-center justify-between">
+            <div>
+              <p className="text-xs text-primary-600 font-medium tracking-wider mb-1">月度质控简报</p>
+              <h2 className="text-2xl font-bold text-ink-900 font-serif flex items-center gap-3">
+                {monthLabel}
+                <span className="text-sm font-normal text-ink-500">数据已随月份切换</span>
+              </h2>
+            </div>
+            <div className="flex items-center gap-4">
+              <div className="text-center px-4 border-r border-ink-200">
+                <p className="text-xs text-ink-500">门店</p>
+                <p className="text-lg font-semibold text-ink-900 font-serif">{currentReport.storeCount}</p>
+              </div>
+              <div className="text-center px-4 border-r border-ink-200">
+                <p className="text-xs text-ink-500">医生</p>
+                <p className="text-lg font-semibold text-ink-900 font-serif">{currentReport.doctorCount}</p>
+              </div>
+              <div className="text-center px-4">
+                <p className="text-xs text-ink-500">质检次数</p>
+                <p className="text-lg font-semibold text-ink-900 font-serif">{currentReport.inspectionCount}</p>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-4 gap-5">
             <div className="stat-card">
               <p className="text-sm text-ink-600 mb-2">总病例数</p>
-              <p className="text-3xl font-semibold text-ink-900 font-serif">{monthlyReport.totalCases.toLocaleString()}</p>
+              <p className="text-3xl font-semibold text-ink-900 font-serif">{currentReport.totalCases.toLocaleString()}</p>
               <p className="text-xs text-success-600 mt-2">↑ 12.5% 较上月</p>
             </div>
             <div className="stat-card">
               <p className="text-sm text-ink-600 mb-2">总照片数</p>
-              <p className="text-3xl font-semibold text-ink-900 font-serif">{monthlyReport.totalPhotos.toLocaleString()}</p>
+              <p className="text-3xl font-semibold text-ink-900 font-serif">{currentReport.totalPhotos.toLocaleString()}</p>
               <p className="text-xs text-success-600 mt-2">↑ 8.3% 较上月</p>
             </div>
             <div className="stat-card">
               <p className="text-sm text-ink-600 mb-2">整体合格率</p>
-              <p className="text-3xl font-semibold text-primary-600 font-serif">{formatPercent(monthlyReport.overallPassRate)}</p>
+              <p className="text-3xl font-semibold text-primary-600 font-serif">{formatPercent(currentReport.overallPassRate)}</p>
               <p className="text-xs text-success-600 mt-2">↑ 2.1% 较上月</p>
             </div>
             <div className="stat-card">
               <p className="text-sm text-ink-600 mb-2">整改完成率</p>
               <p className="text-3xl font-semibold text-success-600 font-serif">
-                {formatPercent((monthlyReport.completionCount / monthlyReport.rectificationCount) * 100)}
+                {formatPercent((currentReport.completionCount / currentReport.rectificationCount) * 100)}
               </p>
               <p className="text-xs text-success-600 mt-2">↑ 5.4% 较上月</p>
             </div>
@@ -289,7 +330,7 @@ export default function Reports() {
               <h3 className="section-title mb-4">月度质控趋势</h3>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={monthlyReport.trendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <LineChart data={currentReport.trendData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                     <defs>
                       <linearGradient id="colorReport" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#0F4C5C" stopOpacity={0.15} />
@@ -320,7 +361,7 @@ export default function Reports() {
                 <ResponsiveContainer width="100%" height="100%">
                   <RechartsPie>
                     <Pie
-                      data={monthlyReport.projectDistribution}
+                      data={currentReport.projectDistribution}
                       cx="50%"
                       cy="50%"
                       innerRadius={45}
@@ -328,7 +369,7 @@ export default function Reports() {
                       paddingAngle={2}
                       dataKey="value"
                     >
-                      {monthlyReport.projectDistribution.map((_, index) => (
+                      {currentReport.projectDistribution.map((_, index) => (
                         <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                       ))}
                     </Pie>
@@ -351,7 +392,7 @@ export default function Reports() {
             <h3 className="section-title mb-4">问题分类统计</h3>
             <div className="grid grid-cols-2 gap-6">
               <div className="space-y-3">
-                {monthlyReport.issueStats.map((item, idx) => (
+                {currentReport.issueStats.map((item, idx) => (
                   <div key={item.category} className="flex items-center gap-3">
                     <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: CHART_COLORS[idx % CHART_COLORS.length] }}></div>
                     <span className="text-sm text-ink-700 w-28 flex-shrink-0">{item.category}</span>
@@ -403,7 +444,7 @@ export default function Reports() {
             <div className="card-static p-5">
               <h3 className="section-title mb-4">Top 5 门店</h3>
               <div className="space-y-3">
-                {monthlyReport.topStores.map((store, idx) => (
+                {currentReport.topStores.map((store, idx) => (
                   <div key={store.id} className="flex items-center gap-3 p-2 hover:bg-ink-50 rounded-sm transition-colors">
                     <div className={classNames(
                       'w-7 h-7 rounded-sm flex items-center justify-center text-sm font-bold',
@@ -432,7 +473,7 @@ export default function Reports() {
             <div className="card-static p-5">
               <h3 className="section-title mb-4">Top 5 医生</h3>
               <div className="space-y-3">
-                {monthlyReport.topDoctors.map((doctor, idx) => (
+                {currentReport.topDoctors.map((doctor, idx) => (
                   <div key={doctor.id} className="flex items-center gap-3 p-2 hover:bg-ink-50 rounded-sm transition-colors">
                     <div className={classNames(
                       'w-7 h-7 rounded-sm flex items-center justify-center text-sm font-bold',

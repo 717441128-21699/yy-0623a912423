@@ -18,10 +18,15 @@ import {
   MessageSquare,
   Image as ImageIcon,
   ArrowRight,
+  Upload,
+  FileText,
+  Eye,
+  RefreshCw,
+  Shield,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { getStatusText, getPriorityText, classNames, getDaysRemaining, formatDate } from '@/utils';
-import type { Rectification } from '@/types';
+import type { Rectification, Photo } from '@/types';
 
 const statusTabs = [
   { key: 'all', label: '全部', icon: Filter },
@@ -209,6 +214,9 @@ function RectificationList() {
                         {getStatusText(rect.status)}
                       </span>
                       <span className="tag tag-default">{getPriorityText(rect.priority)}</span>
+                      {rect.rejectCount && rect.rejectCount > 0 && (
+                        <span className="tag tag-danger">已驳回{rect.rejectCount}次</span>
+                      )}
                     </div>
                     
                     <div className="grid grid-cols-4 gap-4 text-sm text-ink-500">
@@ -273,8 +281,16 @@ function RectificationList() {
 function RectificationDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { rectifications, approveRectification, rejectRectification } = useAppStore();
-  const [remark, setRemark] = useState('');
+  const {
+    rectifications,
+    approveRectification,
+    rejectRectification,
+    submitRectificationPhotos,
+    uploadRectificationPhoto,
+  } = useAppStore();
+  const [auditRemark, setAuditRemark] = useState('');
+  const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
   
   const rect = rectifications.find(r => r.id === id);
 
@@ -294,6 +310,8 @@ function RectificationDetail() {
   }
 
   const daysRemaining = getDaysRemaining(rect.deadline);
+  const isStorePhase = rect.status === 'pending' || rect.status === 'processing';
+  const allPhotosUploaded = rect.photos.every(p => p.after);
 
   const getStatusColor = (status: string) => {
     const colors: Record<string, string> = {
@@ -308,11 +326,31 @@ function RectificationDetail() {
 
   const handleApprove = () => {
     approveRectification(rect.id);
-    navigate('/rectification');
   };
 
-  const handleReject = () => {
-    rejectRectification(rect.id);
+  const handleRejectClick = () => {
+    setRejectModalOpen(true);
+  };
+
+  const handleConfirmReject = () => {
+    rejectRectification(rect.id, rejectReason || undefined);
+    setRejectModalOpen(false);
+    setRejectReason('');
+  };
+
+  const handleUploadPhoto = (photoIdx: number) => {
+    const newPhoto: Photo = {
+      ...rect.photos[photoIdx].before,
+      id: `${rect.photos[photoIdx].before.id}-after-${Date.now()}`,
+      uploadTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
+      url: rect.photos[photoIdx].before.url + '&t=' + Date.now(),
+      thumbUrl: rect.photos[photoIdx].before.thumbUrl + '&t=' + Date.now(),
+    };
+    uploadRectificationPhoto(rect.id, photoIdx, newPhoto);
+  };
+
+  const handleSubmitAll = () => {
+    submitRectificationPhotos(rect.id);
   };
 
   return (
@@ -329,59 +367,136 @@ function RectificationDetail() {
             <h1 className="text-xl font-semibold text-ink-900 font-serif">
               {rect.projectName} - 整改详情
             </h1>
-            <div className="flex items-center gap-3 mt-1">
+            <div className="flex items-center gap-3 mt-1 flex-wrap">
               <span className={classNames('tag', getStatusColor(rect.status))}>
                 {getStatusText(rect.status)}
               </span>
               <span className="tag tag-default">{getPriorityText(rect.priority)}</span>
-              <span className="text-sm text-ink-500">
-                任务编号：{rect.id}
-              </span>
+              <span className="text-sm text-ink-500">任务编号：{rect.id}</span>
+              {rect.rejectCount && rect.rejectCount > 0 && (
+                <span className="tag tag-danger flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3" />
+                  已驳回 {rect.rejectCount} 次
+                </span>
+              )}
             </div>
           </div>
         </div>
         
         {rect.status === 'submitted' && (
           <div className="flex items-center gap-3">
-            <button onClick={handleReject} className="btn-secondary flex items-center gap-2">
+            <button onClick={handleRejectClick} className="btn-secondary flex items-center gap-2">
               <X className="w-4 h-4" />
               驳回
             </button>
             <button onClick={handleApprove} className="btn-primary flex items-center gap-2">
               <Check className="w-4 h-4" />
-              通过
+              审核通过
             </button>
           </div>
+        )}
+
+        {isStorePhase && allPhotosUploaded && (
+          <button onClick={handleSubmitAll} className="btn-primary flex items-center gap-2">
+            <Send className="w-4 h-4" />
+            全部提交审核
+          </button>
         )}
       </div>
 
       <div className="grid grid-cols-3 gap-5">
         <div className="col-span-2 space-y-5">
+          {rect.inspectionRemark && (
+            <div className="card-static p-5 border-l-4 border-primary-500 bg-primary-50/30">
+              <h3 className="section-title mb-3 flex items-center gap-2">
+                <Shield className="w-5 h-5 text-primary-600" />
+                质检备注（来源）
+              </h3>
+              <p className="text-sm text-ink-700 bg-white p-3 rounded-sm border border-ink-100">
+                {rect.inspectionRemark}
+              </p>
+            </div>
+          )}
+
+          {rect.problemPhotoDetails && rect.problemPhotoDetails.length > 0 && (
+            <div className="card-static p-5">
+              <h3 className="section-title mb-4 flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-danger-600" />
+                质检问题来源
+                <span className="tag tag-danger ml-2">{rect.problemPhotoDetails.length} 张问题照片</span>
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
+                {rect.problemPhotoDetails.map((detail, idx) => (
+                  <div key={idx} className="border border-danger-200 rounded-sm overflow-hidden bg-danger-50/30">
+                    <div className="aspect-video bg-ink-100 overflow-hidden relative">
+                      <img src={detail.photo.url} alt="" className="w-full h-full object-cover" />
+                      <div className={classNames(
+                        'absolute top-2 right-2 tag',
+                        detail.status === 'retake' ? 'tag-warning' : 'tag-danger'
+                      )}>
+                        {detail.status === 'retake' ? '需重拍' : '需补授权'}
+                      </div>
+                    </div>
+                    <div className="p-3">
+                      <div className="text-sm font-medium text-ink-900 mb-1">
+                        {detail.photo.angle} · {detail.photo.node}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {detail.issues.length > 0 ? detail.issues.map((issue, i) => (
+                          <span key={i} className="text-[11px] bg-danger-100 text-danger-700 px-1.5 py-0.5 rounded">
+                            {issue}
+                          </span>
+                        )) : (
+                          <span className="text-[11px] bg-danger-100 text-danger-700 px-1.5 py-0.5 rounded">
+                            {detail.status === 'retake' ? '需重拍' : '需补授权'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="card-static p-5">
             <h3 className="section-title mb-4 flex items-center gap-2">
               <ImageIcon className="w-5 h-5 text-primary-600" />
               整改照片对比
+              <span className="text-xs text-ink-400 font-normal ml-2">
+                已上传 {rect.photos.filter(p => p.after).length} / {rect.photos.length}
+              </span>
             </h3>
             
             <div className="space-y-5">
               {rect.photos.map((photo, idx) => (
-                <div key={photo.id} className="border border-ink-100 rounded-sm overflow-hidden">
-                  <div className="bg-ink-50 px-4 py-2 flex items-center justify-between border-b border-ink-100">
-                    <div className="flex items-center gap-3">
+                <div key={photo.id} className={classNames(
+                  'border rounded-sm overflow-hidden transition-colors',
+                  photo.status === 'rejected' && 'border-danger-300 bg-danger-50/20',
+                  photo.status === 'approved' && 'border-success-300 bg-success-50/20',
+                )}>
+                  <div className="bg-ink-50 px-4 py-2.5 flex items-center justify-between border-b border-ink-100">
+                    <div className="flex items-center gap-3 flex-wrap">
                       <span className="text-sm font-medium text-ink-700">
                         第 {idx + 1} 组：{photo.before.angle}
                       </span>
+                      <span className="text-xs text-ink-400">{photo.before.node}</span>
                       {photo.status === 'approved' && <span className="tag tag-success">已通过</span>}
                       {photo.status === 'rejected' && <span className="tag tag-danger">已驳回</span>}
                       {photo.status === 'submitted' && <span className="tag tag-info">待审核</span>}
-                      {photo.status === 'pending' && <span className="tag tag-warning">待补拍</span>}
+                      {photo.status === 'pending' && photo.after && <span className="tag tag-info">已上传</span>}
+                      {photo.status === 'pending' && !photo.after && <span className="tag tag-warning">待补拍</span>}
                     </div>
-                    <span className="text-xs text-ink-400">{photo.before.node}</span>
+                    {photo.rejectReason && (
+                      <span className="text-xs text-danger-600 bg-danger-50 px-2 py-1 rounded-sm">
+                        驳回原因：{photo.rejectReason}
+                      </span>
+                    )}
                   </div>
                   
                   <div className="flex">
                     <div className="flex-1 p-4 border-r border-ink-100">
-                      <p className="text-xs text-ink-500 mb-2">整改前</p>
+                      <p className="text-xs text-ink-500 mb-2 font-medium">整改前（问题照片）</p>
                       <div className="aspect-square bg-ink-100 rounded-sm overflow-hidden">
                         <img src={photo.before.url} alt="" className="w-full h-full object-cover" />
                       </div>
@@ -392,15 +507,40 @@ function RectificationDetail() {
                     </div>
                     
                     <div className="flex-1 p-4">
-                      <p className="text-xs text-ink-500 mb-2">整改后</p>
+                      <p className="text-xs text-ink-500 mb-2 font-medium">整改后</p>
                       {photo.after ? (
-                        <div className="aspect-square bg-ink-100 rounded-sm overflow-hidden">
+                        <div className="aspect-square bg-ink-100 rounded-sm overflow-hidden relative group">
                           <img src={photo.after.url} alt="" className="w-full h-full object-cover" />
+                          <div className="absolute top-2 left-2 bg-success-500/90 text-white text-[10px] px-1.5 py-0.5 rounded-sm opacity-0 group-hover:opacity-100 transition-opacity">
+                            {formatDate(photo.after.uploadTime, 'MM-DD HH:mm')}
+                          </div>
+                          {isStorePhase && (
+                            <button
+                              onClick={() => handleUploadPhoto(idx)}
+                              className="absolute top-2 right-2 w-7 h-7 bg-primary-500/90 text-white rounded-sm opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                              title="重新上传"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       ) : (
-                        <div className="aspect-square bg-ink-50 rounded-sm flex flex-col items-center justify-center text-ink-400">
-                          <ImageIcon className="w-8 h-8 mb-1" />
-                          <span className="text-xs">待补拍</span>
+                        <div className="aspect-square bg-ink-50 rounded-sm flex flex-col items-center justify-center text-ink-400 border border-dashed border-ink-200">
+                          {isStorePhase ? (
+                            <button
+                              onClick={() => handleUploadPhoto(idx)}
+                              className="flex flex-col items-center gap-1.5 hover:text-primary-600 transition-colors"
+                            >
+                              <Upload className="w-6 h-6" />
+                              <span className="text-xs font-medium">上传整改后</span>
+                              <span className="text-[10px] text-ink-400">点击模拟上传</span>
+                            </button>
+                          ) : (
+                            <>
+                              <ImageIcon className="w-8 h-8 mb-1" />
+                              <span className="text-xs">待补拍</span>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -408,32 +548,61 @@ function RectificationDetail() {
                 </div>
               ))}
             </div>
+
+            {isStorePhase && allPhotosUploaded && rect.status !== 'submitted' && (
+              <div className="mt-5 pt-5 border-t border-ink-100">
+                <button
+                  onClick={handleSubmitAll}
+                  className="btn-primary w-full flex items-center justify-center gap-2 py-3"
+                >
+                  <Send className="w-4 h-4" />
+                  提交所有整改照片待审核
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="card-static p-5">
             <h3 className="section-title mb-4 flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-primary-600" />
-              处理记录
+              处理记录 · 流转时间线
             </h3>
             
             <div className="relative">
-              <div className="absolute left-4 top-2 bottom-2 w-0.5 bg-ink-200"></div>
+              <div className="absolute left-4 top-2 bottom-2 w-0.5 bg-gradient-to-b from-primary-300 via-primary-200 to-ink-200"></div>
               <div className="space-y-4">
-                {rect.timeline.map((item, idx) => (
-                  <div key={idx} className="relative pl-10">
-                    <div className="absolute left-2 top-1 w-5 h-5 rounded-full bg-primary-100 border-2 border-primary-500 flex items-center justify-center">
-                      <div className="w-1.5 h-1.5 bg-primary-500 rounded-full"></div>
-                    </div>
-                    <div className="bg-ink-50 rounded-sm p-3">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="font-medium text-ink-900 text-sm">{item.action}</span>
-                        <span className="text-xs text-ink-400">{item.time}</span>
+                {rect.timeline.map((item, idx) => {
+                  const isLast = idx === rect.timeline.length - 1;
+                  return (
+                    <div key={idx} className="relative pl-10">
+                      <div className={classNames(
+                        'absolute left-2 top-1 w-5 h-5 rounded-full border-2 flex items-center justify-center',
+                        isLast
+                          ? 'bg-primary-500 border-primary-500 ring-4 ring-primary-100'
+                          : 'bg-white border-primary-400'
+                      )}>
+                        <div className={classNames(
+                          'w-1.5 h-1.5 rounded-full',
+                          isLast ? 'bg-white' : 'bg-primary-500'
+                        )}></div>
                       </div>
-                      <p className="text-sm text-ink-600">{item.description}</p>
-                      <p className="text-xs text-ink-400 mt-1">操作人：{item.operator}</p>
+                      <div className={classNames(
+                        'rounded-sm p-3 transition-colors',
+                        isLast ? 'bg-primary-50 border border-primary-200' : 'bg-ink-50'
+                      )}>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className={classNames(
+                            'font-medium text-sm',
+                            isLast ? 'text-primary-700' : 'text-ink-900'
+                          )}>{item.action}</span>
+                          <span className="text-xs text-ink-400">{item.time}</span>
+                        </div>
+                        <p className="text-sm text-ink-600">{item.description}</p>
+                        <p className="text-xs text-ink-400 mt-1">操作人：{item.operator}</p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -459,6 +628,18 @@ function RectificationDetail() {
                 <span className="text-ink-500">处理人</span>
                 <span className="text-ink-900">{rect.handlerName}</span>
               </div>
+              {rect.submitTime && (
+                <div className="flex justify-between items-start">
+                  <span className="text-ink-500">提交时间</span>
+                  <span className="text-ink-900">{formatDate(rect.submitTime, 'MM-DD HH:mm')}</span>
+                </div>
+              )}
+              {rect.auditTime && (
+                <div className="flex justify-between items-start">
+                  <span className="text-ink-500">审核时间</span>
+                  <span className="text-ink-900">{formatDate(rect.auditTime, 'MM-DD HH:mm')}</span>
+                </div>
+              )}
               <div className="border-t border-ink-100 pt-3">
                 <span className="text-ink-500 block mb-1">截止时间</span>
                 <div className={classNames(
@@ -489,29 +670,107 @@ function RectificationDetail() {
             </div>
           </div>
 
+          {rect.lastRejectReason && (
+            <div className="card-static p-5 border-l-4 border-danger-500">
+              <h3 className="section-title mb-3 flex items-center gap-2">
+                <XCircle className="w-5 h-5 text-danger-600" />
+                上次驳回原因
+              </h3>
+              <p className="text-sm text-danger-700 bg-danger-50 p-3 rounded-sm">
+                {rect.lastRejectReason}
+              </p>
+            </div>
+          )}
+
           {rect.status === 'submitted' && (
             <div className="card-static p-5">
               <h3 className="section-title mb-4">审核意见</h3>
               <textarea
-                value={remark}
-                onChange={(e) => setRemark(e.target.value)}
-                placeholder="输入审核意见..."
+                value={auditRemark}
+                onChange={(e) => setAuditRemark(e.target.value)}
+                placeholder="输入审核意见（驳回时必填）..."
                 className="input-base h-24 resize-none text-sm mb-4"
               />
               <div className="flex gap-3">
-                <button onClick={handleReject} className="btn-danger flex-1 flex items-center justify-center gap-2">
+                <button
+                  onClick={handleRejectClick}
+                  className="btn-danger flex-1 flex items-center justify-center gap-2"
+                >
                   <X className="w-4 h-4" />
                   驳回
                 </button>
-                <button onClick={handleApprove} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                <button
+                  onClick={handleApprove}
+                  className="btn-primary flex-1 flex items-center justify-center gap-2"
+                >
                   <Check className="w-4 h-4" />
                   通过
                 </button>
               </div>
             </div>
           )}
+
+          <div className="card-static p-5">
+            <h3 className="section-title mb-4 flex items-center gap-2">
+              <FileText className="w-5 h-5 text-primary-600" />
+              关联病例
+            </h3>
+            <div className="space-y-2">
+              <div className="flex items-center gap-3 p-2 hover:bg-ink-50 rounded-sm transition-colors cursor-pointer">
+                <Eye className="w-4 h-4 text-ink-400" />
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-ink-900">病例 {rect.caseId}</p>
+                  <p className="text-xs text-ink-500">{rect.patientName} · {rect.projectName}</p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-ink-300" />
+              </div>
+              <div className="flex items-center gap-3 p-2 hover:bg-ink-50 rounded-sm transition-colors cursor-pointer">
+                <Shield className="w-4 h-4 text-ink-400" />
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-ink-900">质检 {rect.inspectionId}</p>
+                  <p className="text-xs text-ink-500">操作人：张督导</p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-ink-300" />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+
+      {rejectModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in">
+          <div className="bg-white rounded-md shadow-xl w-[480px] p-6 animate-slide-up">
+            <h3 className="text-lg font-semibold text-ink-900 font-serif mb-2 flex items-center gap-2">
+              <XCircle className="w-5 h-5 text-danger-500" />
+              驳回整改
+            </h3>
+            <p className="text-sm text-ink-500 mb-4">
+              请填写驳回原因，门店将根据原因重新补拍
+            </p>
+            <textarea
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="请输入驳回原因，如：背景仍不统一、角度仍有偏差等..."
+              className="input-base h-28 resize-none text-sm mb-5"
+            />
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setRejectModalOpen(false)}
+                className="btn-outline"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleConfirmReject}
+                className="btn-danger flex items-center gap-2"
+              >
+                <X className="w-4 h-4" />
+                确认驳回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

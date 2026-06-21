@@ -583,11 +583,11 @@ export default function InspectionDetail() {
                   <button
                     onClick={() => {
                       setShowSuccessModal(false);
-                      navigate('/rectification');
+                      navigate(`/rectification/${submitResult.rectId}`);
                     }}
                     className="flex-1 btn-primary"
                   >
-                    查看整改
+                    查看整改详情
                   </button>
                 )}
               </div>

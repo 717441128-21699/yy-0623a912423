@@ -17,9 +17,13 @@ import {
   XCircle,
   Ban,
   CheckCircle2,
+  History,
+  Clock,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { classNames, formatDate } from '@/utils';
+import type { MaskRecord } from '@/types';
 
 export default function Compliance() {
   const { cases, maskCase, unmaskCase, batchMaskCases } = useAppStore();
@@ -28,6 +32,13 @@ export default function Compliance() {
   const [filterMasked, setFilterMasked] = useState<'all' | 'masked' | 'unmasked'>('all');
   const [showRecoveryFilter, setShowRecoveryFilter] = useState(false);
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
+
+  const [maskModalOpen, setMaskModalOpen] = useState(false);
+  const [maskTarget, setMaskTarget] = useState<{ type: 'single' | 'batch'; caseId?: string; action: 'mask' | 'unmask' } | null>(null);
+  const [maskReason, setMaskReason] = useState('');
+
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [historyCase, setHistoryCase] = useState<{ id: string; name: string; records: MaskRecord[] } | null>(null);
 
   const filteredCases = cases.filter(c => {
     if (searchText && !c.patientName.includes(searchText) && !c.projectName.includes(searchText)) return false;
@@ -39,17 +50,43 @@ export default function Compliance() {
     return true;
   });
 
-  const handleMask = (caseId: string) => {
-    maskCase(caseId);
+  const openMaskModal = (type: 'single' | 'batch', action: 'mask' | 'unmask', caseId?: string) => {
+    setMaskTarget({ type, caseId, action });
+    setMaskReason(action === 'mask' ? '含恢复期不适宜公开照片' : '客户确认合规，恢复展示');
+    setMaskModalOpen(true);
   };
 
-  const handleUnmask = (caseId: string) => {
-    unmaskCase(caseId);
+  const handleConfirmMask = () => {
+    if (!maskTarget) return;
+
+    if (maskTarget.type === 'single' && maskTarget.caseId) {
+      if (maskTarget.action === 'mask') {
+        maskCase(maskTarget.caseId, maskReason || undefined);
+      } else {
+        unmaskCase(maskTarget.caseId, maskReason || undefined);
+      }
+    } else if (maskTarget.type === 'batch') {
+      if (maskTarget.action === 'mask') {
+        batchMaskCases(selectedCases, maskReason || undefined);
+      }
+      setSelectedCases([]);
+    }
+
+    setMaskModalOpen(false);
+    setMaskTarget(null);
+    setMaskReason('');
   };
 
-  const handleBatchMask = () => {
-    batchMaskCases(selectedCases);
-    setSelectedCases([]);
+  const handleViewHistory = (caseId: string) => {
+    const caseItem = cases.find(c => c.id === caseId);
+    if (caseItem) {
+      setHistoryCase({
+        id: caseId,
+        name: `${caseItem.projectName} · ${caseItem.patientName}`,
+        records: caseItem.maskRecords || [],
+      });
+      setHistoryModalOpen(true);
+    }
   };
 
   const toggleSelect = (caseId: string) => {
@@ -148,7 +185,7 @@ export default function Compliance() {
 
       <div className="card-static p-4">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
               <input
@@ -291,6 +328,11 @@ export default function Compliance() {
                           )}>
                             {caseItem.projectName}
                           </p>
+                          {caseItem.maskRecords && caseItem.maskRecords.length > 0 && (
+                            <span className="text-[10px] bg-ink-100 text-ink-500 px-1.5 py-0.5 rounded">
+                              有历史记录
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-ink-500">{caseItem.patientName}</p>
                       </div>
@@ -357,19 +399,28 @@ export default function Compliance() {
                       )}
                       {caseItem.isMasked ? (
                         <button
-                          onClick={() => handleUnmask(caseItem.id)}
+                          onClick={() => openMaskModal('single', 'unmask', caseItem.id)}
                           className="text-ink-600 hover:text-ink-700 text-sm"
                         >
                           取消屏蔽
                         </button>
                       ) : caseItem.hasRecoveryPhotos ? (
                         <button
-                          onClick={() => handleMask(caseItem.id)}
+                          onClick={() => openMaskModal('single', 'mask', caseItem.id)}
                           className="text-warning-600 hover:text-warning-700 text-sm"
                         >
                           屏蔽处理
                         </button>
                       ) : null}
+                      {(caseItem.maskRecords && caseItem.maskRecords.length > 0 || caseItem.isMasked) && (
+                        <button
+                          onClick={() => handleViewHistory(caseItem.id)}
+                          className="text-ink-500 hover:text-ink-700 text-sm inline-flex items-center gap-1"
+                        >
+                          <History className="w-3 h-3" />
+                          记录
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -389,7 +440,7 @@ export default function Compliance() {
             批量授权
           </button>
           <button
-            onClick={handleBatchMask}
+            onClick={() => openMaskModal('batch', 'mask')}
             className="text-sm text-warning-600 hover:text-warning-700 font-medium"
           >
             批量屏蔽
@@ -400,6 +451,205 @@ export default function Compliance() {
           >
             取消选择
           </button>
+        </div>
+      )}
+
+      {maskModalOpen && maskTarget && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in">
+          <div className="bg-white rounded-md shadow-xl w-[460px] p-6 animate-slide-up">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-ink-900 font-serif flex items-center gap-2">
+                <Ban className="w-5 h-5 text-warning-600" />
+                {maskTarget.action === 'mask' ? '确认屏蔽案例' : '确认取消屏蔽'}
+              </h3>
+              <button
+                onClick={() => setMaskModalOpen(false)}
+                className="p-1 hover:bg-ink-100 rounded-sm transition-colors"
+              >
+                <X className="w-5 h-5 text-ink-400" />
+              </button>
+            </div>
+            <p className="text-sm text-ink-500 mb-4">
+              {maskTarget.type === 'single' 
+                ? '请确认处理以下案例，处理后将记录审计日志：'
+                : `请确认处理已选中的 ${selectedCases.length} 个案例，处理后将记录审计日志：`
+              }
+            </p>
+            {maskTarget.type === 'single' && (
+              <div className="bg-ink-50 rounded-sm p-3 mb-4">
+                <p className="text-sm text-ink-900 font-medium">
+                  {cases.find(c => c.id === maskTarget.caseId)?.projectName}
+                </p>
+                <p className="text-xs text-ink-500 mt-0.5">
+                  {cases.find(c => c.id === maskTarget.caseId)?.patientName} · 
+                  {cases.find(c => c.id === maskTarget.caseId)?.storeName}
+                </p>
+              </div>
+            )}
+            <div className="mb-5">
+              <label className="text-sm font-medium text-ink-700 block mb-2">
+                处理原因 <span className="text-ink-400 font-normal">(方便后续审计)</span>
+              </label>
+              <textarea
+                value={maskReason}
+                onChange={(e) => setMaskReason(e.target.value)}
+                placeholder="请输入处理原因..."
+                className="input-base h-24 resize-none text-sm"
+              />
+              <div className="flex gap-2 mt-2 flex-wrap">
+                {maskTarget.action === 'mask' ? [
+                  '含恢复期不适宜公开照片',
+                  '未获得客户书面授权',
+                  '客户要求屏蔽',
+                ].map(r => (
+                  <button
+                    key={r}
+                    onClick={() => setMaskReason(r)}
+                    className={classNames(
+                      'text-xs px-2.5 py-1 rounded-sm border transition-colors',
+                      maskReason === r
+                        ? 'bg-primary-50 border-primary-300 text-primary-700'
+                        : 'bg-white border-ink-200 text-ink-600 hover:border-primary-200'
+                    )}
+                  >
+                    {r}
+                  </button>
+                )) : [
+                  '客户补充了授权文件',
+                  '客户确认可公开',
+                  '内部合规审核通过',
+                ].map(r => (
+                  <button
+                    key={r}
+                    onClick={() => setMaskReason(r)}
+                    className={classNames(
+                      'text-xs px-2.5 py-1 rounded-sm border transition-colors',
+                      maskReason === r
+                        ? 'bg-primary-50 border-primary-300 text-primary-700'
+                        : 'bg-white border-ink-200 text-ink-600 hover:border-primary-200'
+                    )}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setMaskModalOpen(false)}
+                className="btn-outline"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleConfirmMask}
+                className={maskTarget.action === 'mask' ? 'btn-danger flex items-center gap-2' : 'btn-primary flex items-center gap-2'}
+              >
+                {maskTarget.action === 'mask' ? (
+                  <>
+                    <Ban className="w-4 h-4" />
+                    确认屏蔽
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    确认取消屏蔽
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {historyModalOpen && historyCase && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in">
+          <div className="bg-white rounded-md shadow-xl w-[540px] max-h-[70vh] flex flex-col animate-slide-up">
+            <div className="flex items-center justify-between p-5 border-b border-ink-100">
+              <div>
+                <h3 className="text-lg font-semibold text-ink-900 font-serif flex items-center gap-2">
+                  <History className="w-5 h-5 text-primary-600" />
+                  屏蔽处理记录
+                </h3>
+                <p className="text-xs text-ink-500 mt-1">{historyCase.name}</p>
+              </div>
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                className="p-1 hover:bg-ink-100 rounded-sm transition-colors"
+              >
+                <X className="w-5 h-5 text-ink-400" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5">
+              {historyCase.records.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-12">
+                  <History className="w-12 h-12 text-ink-200 mb-3" />
+                  <p className="text-sm text-ink-400">暂无屏蔽处理记录</p>
+                </div>
+              ) : (
+                <div className="relative">
+                  <div className="absolute left-4 top-2 bottom-2 w-0.5 bg-gradient-to-b from-primary-300 via-ink-200 to-ink-100"></div>
+                  <div className="space-y-4">
+                    {[...historyCase.records].reverse().map((record, idx) => {
+                      const isLatest = idx === 0;
+                      return (
+                        <div key={record.id} className="relative pl-10">
+                          <div className={classNames(
+                            'absolute left-2 top-1 w-5 h-5 rounded-full border-2 flex items-center justify-center',
+                            isLatest
+                              ? 'bg-primary-500 border-primary-500 ring-4 ring-primary-100'
+                              : record.action === 'mask'
+                              ? 'bg-danger-500 border-danger-400'
+                              : 'bg-success-500 border-success-400'
+                          )}>
+                            <div className={classNames(
+                              'w-1.5 h-1.5 rounded-full',
+                              isLatest ? 'bg-white' : 'bg-white'
+                            )}></div>
+                          </div>
+                          <div className={classNames(
+                            'rounded-sm p-3 transition-colors border',
+                            isLatest ? 'bg-primary-50 border-primary-200' : 'bg-ink-50 border-ink-100'
+                          )}>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className={classNames(
+                                'tag text-xs inline-flex items-center gap-1',
+                                record.action === 'mask' ? 'tag-danger' : 'tag-success'
+                              )}>
+                                {record.action === 'mask' ? (
+                                  <><Ban className="w-3 h-3" /> 屏蔽处理</>
+                                ) : (
+                                  <><CheckCircle2 className="w-3 h-3" /> 取消屏蔽</>
+                                )}
+                              </span>
+                              <span className="text-xs text-ink-400 inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {formatDate(record.time, 'MM-DD HH:mm')}
+                              </span>
+                            </div>
+                            {record.reason && (
+                              <p className="text-sm text-ink-700 bg-white/60 p-2 rounded-sm border border-ink-100 mb-2">
+                                原因：{record.reason}
+                              </p>
+                            )}
+                            <p className="text-xs text-ink-500">处理人：{record.operator}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="p-4 border-t border-ink-100 flex justify-end">
+              <button
+                onClick={() => setHistoryModalOpen(false)}
+                className="btn-outline"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

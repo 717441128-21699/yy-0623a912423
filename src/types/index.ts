@@ -23,6 +23,14 @@ export interface Photo {
   issues?: string[];
 }
 
+export interface MaskRecord {
+  id: string;
+  action: 'mask' | 'unmask';
+  operator: string;
+  time: string;
+  reason?: string;
+}
+
 export interface CaseItem {
   id: string;
   storeId: string;
@@ -37,6 +45,7 @@ export interface CaseItem {
   hasAuthorization: boolean;
   hasRecoveryPhotos: boolean;
   isMasked: boolean;
+  maskRecords?: MaskRecord[];
   createdAt: string;
 }
 
@@ -73,12 +82,21 @@ export interface Rectification {
   auditResult?: 'pass' | 'reject';
   priority: 'high' | 'medium' | 'low';
   issues: string[];
+  inspectionRemark?: string;
+  problemPhotoDetails?: {
+    photo: Photo;
+    issues: string[];
+    status: 'retake' | 'reauthorize';
+  }[];
   photos: {
     id: string;
     before: Photo;
     after?: Photo;
     status: 'pending' | 'submitted' | 'approved' | 'rejected';
+    rejectReason?: string;
   }[];
+  rejectCount?: number;
+  lastRejectReason?: string;
   timeline: {
     time: string;
     action: string;
