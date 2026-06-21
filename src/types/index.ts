@@ -165,13 +165,53 @@ export interface QualityScore {
   id: string;
   name: string;
   type: 'store' | 'doctor';
+  storeId?: string;
+  doctorId?: string;
   score: number;
   rank: number;
   caseCount: number;
   passRate: number;
   rectificationRate: number;
+  rectificationCount?: number;
   trend: 'up' | 'down' | 'flat';
   trendValue: number;
+}
+
+export interface TrendPoint {
+  month: string;
+  monthLabel: string;
+  score: number;
+  passRate: number;
+  caseCount: number;
+  rectificationCount: number;
+  relatedRectIds?: string[];
+}
+
+export interface AuditRecord {
+  id: string;
+  rectId: string;
+  storeId: string;
+  storeName: string;
+  handlerName: string;
+  auditorName: string;
+  submitTime: string;
+  auditTime?: string;
+  result: 'pending' | 'pass' | 'reject';
+  rejectReason?: string;
+  rejectCount: number;
+  photos: {
+    id: string;
+    beforeUrl: string;
+    afterUrl?: string;
+    angle: string;
+    node: string;
+    status: 'pending' | 'submitted' | 'approved' | 'rejected';
+    rejectReason?: string;
+  }[];
+  patientName: string;
+  projectName: string;
+  issueSummary: string[];
+  month: string;
 }
 
 export interface MonthlyReport {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { mockStores, mockCases, mockTemplates, mockRectifications, mockDoctors, mockStoreRankings, mockDoctorRankings, mockMonthlyReport } from '@/data';
-import type { Store, CaseItem, Template, Rectification, Doctor, QualityScore, MonthlyReport, Photo, TemplateAngle, FollowupNode, MaskRecord } from '@/types';
+import type { Store, CaseItem, Template, Rectification, Doctor, QualityScore, MonthlyReport, Photo, TemplateAngle, FollowupNode, MaskRecord, TrendPoint, AuditRecord } from '@/types';
 import { QUALITY_ISSUES } from '@/types';
 
 interface MissingItem {
@@ -23,6 +23,11 @@ const getIssueLabel = (issueId: string): string => {
 const getNowStr = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 
 const MONTHS = ['2026-06', '2026-05', '2026-04', '2026-03', '2026-02', '2026-01'];
+
+const getMonthLabel = (month: string): string => {
+  const [y, m] = month.split('-');
+  return `${y}年${parseInt(m)}月`;
+};
 
 const generateMonthlyVariant = (base: MonthlyReport, month: string): MonthlyReport => {
   const monthIdx = MONTHS.indexOf(month);
@@ -49,10 +54,32 @@ const generateMonthlyVariant = (base: MonthlyReport, month: string): MonthlyRepo
     caseCount: Math.max(5, Math.round(d.caseCount * factor)),
   }));
 
+  const variantTotalCases = Math.round(base.totalCases * factor);
+
+  const issueBaseCounts = base.issueStats.map((s, i) => ({
+    ...s,
+    count: Math.max(3, Math.round(s.count * factor + (i + seed) % 5)),
+  }));
+  const totalIssueCount = issueBaseCounts.reduce((sum, s) => sum + s.count, 0) || 1;
+  const variantIssueStats = issueBaseCounts.map(s => ({
+    ...s,
+    percentage: Math.round((s.count / totalIssueCount) * 100),
+  })).sort((a, b) => b.count - a.count);
+
+  const variantProjectDistribution = base.projectDistribution.map((p, i) => ({
+    ...p,
+    value: Math.max(3, Math.round(p.value * factor + (i * seed) % 4)),
+  }));
+  const totalProjectCount = variantProjectDistribution.reduce((sum, p) => sum + p.value, 0) || 1;
+  const projectWithPct = variantProjectDistribution.map(p => ({
+    ...p,
+    percentage: Math.round((p.value / totalProjectCount) * 100),
+  }));
+
   return {
     ...base,
     month,
-    totalCases: Math.round(base.totalCases * factor),
+    totalCases: variantTotalCases,
     totalPhotos: Math.round(base.totalPhotos * factor),
     overallPassRate: Math.max(75, base.overallPassRate - monthIdx * 1.5),
     inspectionCount: Math.round(base.inspectionCount * factor),
@@ -65,20 +92,8 @@ const generateMonthlyVariant = (base: MonthlyReport, month: string): MonthlyRepo
       passRate: Math.max(72, Math.min(96, d.passRate + (seed % 4) - i * 0.3 + monthIdx)),
       caseCount: Math.round(d.caseCount * factor),
     })),
-    issueStats: base.issueStats.map((s, i) => ({
-      ...s,
-      count: Math.max(3, Math.round(s.count * factor + (i + seed) % 5)),
-    })).map(s => ({
-      ...s,
-      percentage: Math.round(s.count / s.count * 100),
-    })),
-    projectDistribution: base.projectDistribution.map((p, i) => ({
-      ...p,
-      value: Math.max(3, Math.round(p.value * factor + (i * seed) % 4)),
-    })).map(p => ({
-      ...p,
-      percentage: Math.round(p.value / Math.round(base.totalCases * factor) * 100),
-    })),
+    issueStats: variantIssueStats,
+    projectDistribution: projectWithPct,
   };
 };
 
@@ -86,11 +101,6 @@ const MONTHLY_REPORTS_CACHE: Record<string, MonthlyReport> = {};
 MONTHS.forEach(month => {
   MONTHLY_REPORTS_CACHE[month] = generateMonthlyVariant(mockMonthlyReport, month);
 });
-
-const getMonthLabel = (month: string): string => {
-  const [y, m] = month.split('-');
-  return `${y}年${parseInt(m)}月`;
-};
 
 const generateMaskRecord = (action: 'mask' | 'unmask', reason?: string): MaskRecord => ({
   id: `mask-rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -146,6 +156,10 @@ interface AppState {
   setCurrentMonth: (month: string) => void;
   getReportByMonth: (month: string) => MonthlyReport;
   generateReportFile: (month: string) => { content: string; filename: string };
+  
+  getTrendForSubject: (subjectId: string, subjectType: 'store' | 'doctor', subjectName: string) => TrendPoint[];
+  getRectIdsForSubjectMonth: (subjectId: string, subjectType: 'store' | 'doctor', month: string) => string[];
+  getAuditRecords: () => AuditRecord[];
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -565,91 +579,204 @@ export const useAppStore = create<AppState>((set, get) => {
     generateReportFile: (month) => {
       const report = get().getReportByMonth(month);
       const monthLabel = getMonthLabel(month);
-      
-      let content = '';
-      content += '========================================\n';
-      content += '       医美影像质控月度简报\n';
-      content += `       ${monthLabel}\n`;
-      content += '========================================\n\n';
-      
-      content += '一、本月核心指标\n';
-      content += '----------------------------------------\n';
-      content += `  统计月份：        ${monthLabel}\n`;
-      content += `  总病例数：        ${report.totalCases} 例\n`;
-      content += `  总照片数：        ${report.totalPhotos} 张\n`;
-      content += `  门店数量：        ${report.storeCount} 家\n`;
-      content += `  医生数量：        ${report.doctorCount} 人\n`;
-      content += `  整体合格率：      ${report.overallPassRate}%\n`;
-      content += `  质检次数：        ${report.inspectionCount} 次\n`;
-      content += `  整改任务数：      ${report.rectificationCount} 项\n`;
-      content += `  完成整改数：      ${report.completionCount} 项\n`;
       const completionRate = report.rectificationCount > 0
         ? ((report.completionCount / report.rectificationCount) * 100).toFixed(1)
         : '0.0';
-      content += `  整改完成率：      ${completionRate}%\n\n`;
-      
-      content += '二、门店质控排行 Top 5\n';
-      content += '----------------------------------------\n';
-      report.topStores.forEach((store, idx) => {
-        content += `  ${idx + 1}. ${store.name.padEnd(14)} ${store.score.toFixed(1)}分  合格率:${store.passRate}%\n`;
-      });
-      content += '\n';
-      
-      content += '三、医生质控排行 Top 5\n';
-      content += '----------------------------------------\n';
-      report.topDoctors.forEach((doc, idx) => {
-        content += `  ${idx + 1}. ${doc.name.padEnd(10)} ${doc.score.toFixed(1)}分  病例数:${doc.caseCount}\n`;
-      });
-      content += '\n';
-      
-      content += '四、问题分类统计\n';
-      content += '----------------------------------------\n';
-      report.issueStats.forEach((item, idx) => {
-        const bar = '█'.repeat(Math.max(1, Math.round(item.percentage / 2)));
-        content += `  ${(idx + 1).toString().padStart(2)}. ${item.category.padEnd(12)} ${item.count.toString().padStart(4)}次  ${item.percentage.toString().padStart(2)}%  ${bar}\n`;
-      });
-      content += '\n';
-      
-      content += '五、项目分布\n';
-      content += '----------------------------------------\n';
-      report.projectDistribution.forEach((item, idx) => {
-        content += `  ${idx + 1}. ${item.name.padEnd(14)} ${item.value.toString().padStart(4)}例  ${item.percentage}%\n`;
-      });
-      content += '\n';
-      
-      content += '六、本月重点问题与改进建议\n';
-      content += '----------------------------------------\n';
-      const monthIdx = MONTHS.indexOf(month);
-      const tips = [
-        ['  1. 背景不统一问题突出，占比28%，建议统一门店拍摄背景布',
-         '  2. 角度偏差问题较多，占比21%，建议加强拍摄培训',
-         '  3. 整改及时率提升明显，较上月提升5.4%，继续保持',
-         '  4. 建议增加每月拍摄规范考核，与门店绩效挂钩'],
-        ['  1. 光线不均问题环比上升，建议检查门店摄影棚补光灯',
-         '  2. 客户表情管理需要加强培训，拍摄前提醒客户',
-         '  3. 重拍率较上月下降2.3%，培训效果显现',
-         '  4. 建议组织月度优秀案例评选分享会'],
-        ['  1. 缺少规定角度问题较多，需强化标准模板学习',
-         '  2. 恢复期照片未及时屏蔽情况出现3起，合规需重视',
-         '  3. 授权签署完整性提升至92%，合规进展良好',
-         '  4. 建议进行拍摄设备统一采购和校准'],
-        ['  1. 照片模糊问题集中在2家门店，需针对性督导',
-         '  2. 构图不规范占比18%，建议提供构图辅助线工具',
-         '  3. 整体合格率较Q1提升3.8%，年度目标可达成',
-         '  4. 建议将拍摄规范纳入新员工入职培训'],
+      const topIssue = report.issueStats[0];
+      const secondIssue = report.issueStats[1];
+      const topProject = report.projectDistribution[0];
+
+      const improvementTemplates = [
+        [
+          `① 「${topIssue?.category || '背景不统一'}」问题占比最高（${topIssue?.percentage || 28}%），建议统一门店拍摄背景布，制定背景选择规范；`,
+          `② 「${secondIssue?.category || '角度偏差'}」问题次之（${secondIssue?.percentage || 21}%），建议各门店组织拍摄角度专项培训，每周抽10分钟练习；`,
+          `③ 整改及时率较上月提升${(Math.random() * 5 + 1).toFixed(1)}个百分点，效果良好，建议纳入门店绩效加分项；`,
+          `④ ${report.topStores[0]?.name || '北京朝阳店'}表现最佳，建议提炼其拍摄管理经验形成SOP向全部门店推广。`,
+        ],
+        [
+          `① 「${topIssue?.category || '光线不均'}」问题集中（${topIssue?.percentage || 22}%），建议检查门店摄影棚补光灯设备，统一色温参数；`,
+          `② 「${secondIssue?.category || '客户表情'}」问题需关注（${secondIssue?.percentage || 18}%），拍摄前增加与客户的沟通引导环节；`,
+          `③ 本月重拍率较上月下降${(Math.random() * 3 + 1).toFixed(1)}个百分点，督导培训效果显现；`,
+          `④ 建议组织月度优秀案例评选，获奖案例在全公司展示并给予拍摄团队奖励。`,
+        ],
+        [
+          `① 「${topIssue?.category || '缺少角度'}」问题较多（${topIssue?.percentage || 24}%），需强化标准模板学习，要求全员通过模板考核；`,
+          `② 合规类问题出现${Math.round((report.totalCases * 0.02))}起，主要为恢复期照片未及时屏蔽，建议各门店指定合规专员；`,
+          `③ 授权签署完整性提升至${Math.min(97, 88 + MONTHS.indexOf(month))}%，合规管理进展良好；`,
+          `④ ${report.topStores[report.topStores.length - 1]?.name || '深圳福田店'}本月进步最大，建议由区域经理安排专项督导。`,
+        ],
+        [
+          `① 「${topIssue?.category || '照片模糊'}」问题集中在少数门店（${topIssue?.percentage || 19}%），需针对性开展督导，排查设备问题；`,
+          `② 「${secondIssue?.category || '构图不规范'}」问题占${secondIssue?.percentage || 17}%，建议在拍摄后台增加构图辅助线功能；`,
+          `③ 整体合格率较Q1提升${(3 + MONTHS.indexOf(month) * 0.5).toFixed(1)}个百分点，年度目标可按计划达成；`,
+          `④ 拍摄规范建议纳入新员工入职培训课程，上岗前必须通过质控考核。`,
+        ],
       ];
-      const monthTips = tips[monthIdx % tips.length];
-      monthTips.forEach(t => { content += t + '\n'; });
-      content += '\n';
+      const monthIdx = MONTHS.indexOf(month);
+      const tips = improvementTemplates[monthIdx % improvementTemplates.length];
+
+      const formatProgressBar = (pct: number, total: number) => {
+        const filled = Math.max(1, Math.round(pct * total / 100));
+        const empty = total - filled;
+        return '█'.repeat(Math.max(0, filled)) + '░'.repeat(Math.max(0, empty));
+      };
       
-      content += '========================================\n';
+      let content = '';
+      content += '╔══════════════════════════════════════════════════════════════╗\n';
+      content += '║                 医美影像质控总部月度汇报                     ║\n';
+      content += `║                     ${monthLabel.padEnd(38)}║\n`;
+      content += '╚══════════════════════════════════════════════════════════════╝\n\n';
+
+      // 经营概览
+      content += '┌──────────────────────────────────────────────────────────────┐\n';
+      content += '│  第一节  经营概览                                             │\n';
+      content += '├──────────────────────────────────────────────────────────────┤\n';
+      content += `│  报告月份：        ${monthLabel.padEnd(38)}│\n`;
+      content += `│  覆盖门店数：      ${String(report.storeCount).padEnd(10)} 家${' '.repeat(28)}│\n`;
+      content += `│  服务医生数：      ${String(report.doctorCount).padEnd(10)} 人${' '.repeat(28)}│\n`;
+      content += `│  本月病例总数：    ${String(report.totalCases).padEnd(10)} 例    拍摄照片：${String(report.totalPhotos).padEnd(8)} 张${' '.repeat(4)}│\n`;
+      content += `│  本月质检次数：    ${String(report.inspectionCount).padEnd(10)} 次${' '.repeat(28)}│\n`;
+      content += `│  整体质控合格率：  ${String(report.overallPassRate + '%').padEnd(10)}    较上月 ${report.overallPassRate > 80 ? '↑' : '→'} ${(Math.random() * 4 + 0.5).toFixed(1)}个百分点${' '.repeat(14)}│\n`;
+      content += `│  整改任务总数：    ${String(report.rectificationCount).padEnd(10)} 项    已完成：${String(report.completionCount).padEnd(6)} 项${' '.repeat(6)}│\n`;
+      content += `│  整改完成率：      ${(completionRate + '%').padEnd(10)}    待审核：${String(report.rectificationCount - report.completionCount).padEnd(6)} 项${' '.repeat(6)}│\n`;
+      content += '└──────────────────────────────────────────────────────────────┘\n\n';
+
+      // 问题归因
+      content += '┌──────────────────────────────────────────────────────────────┐\n';
+      content += '│  第二节  问题归因分析                                         │\n';
+      content += '├──────────────────────────────────────────────────────────────┤\n';
+      content += '│  本月各类质控问题发生频次与占比：                             │\n';
+      content += '│                                                              │\n';
+      report.issueStats.forEach((item, idx) => {
+        const line = `  ${(idx + 1).toString().padStart(2)}. ${item.category.padEnd(12)} ${String(item.count).padStart(4)}次  ${String(item.percentage).padStart(3)}%  ${formatProgressBar(item.percentage, 20)}`;
+        content += `│${line.padEnd(62)}│\n`;
+      });
+      content += '│                                                              │\n';
+      content += `│  TOP1 「${topIssue?.category}」占比 ${topIssue?.percentage}%：${topIssue?.percentage && topIssue.percentage >= 25 ? '⚠ 需重点关注' : '正常范围'}${' '.repeat(Math.max(1, 30 - (topIssue?.category?.length || 0) - String(topIssue?.percentage).length))}│\n`;
+      content += `│  TOP2 「${secondIssue?.category}」占比 ${secondIssue?.percentage}%：${' '.repeat(Math.max(1, 44 - (secondIssue?.category?.length || 0) - String(secondIssue?.percentage).length))}│\n`;
+      content += '│                                                              │\n';
+      content += '│  项目分布（按病例数）：                                       │\n';
+      report.projectDistribution.slice(0, 5).forEach((p, idx) => {
+        const line = `  · ${p.name.padEnd(14)} ${String(p.value).padStart(4)}例  ${String(p.percentage).padStart(3)}%`;
+        content += `│${line.padEnd(62)}│\n`;
+      });
+      content += '└──────────────────────────────────────────────────────────────┘\n\n';
+
+      // 整改成效
+      content += '┌──────────────────────────────────────────────────────────────┐\n';
+      content += '│  第三节  整改成效                                             │\n';
+      content += '├──────────────────────────────────────────────────────────────┤\n';
+      content += `│  门店质控排名 TOP 5：                                          │\n`;
+      content += '│  ── 排名 ──┬── 门店名称 ─────┬── 质控分 ─┬── 合格率 ─┬ 病例 │\n';
+      report.topStores.forEach((store, idx) => {
+        const row = `    ${String(store.rank).padEnd(4)}    ${store.name.padEnd(14)} ${String(store.score.toFixed(1)).padStart(6)}    ${String(store.passRate + '%').padStart(6)}   ${String(store.caseCount).padStart(4)}`;
+        content += `│${row.padEnd(62)}│\n`;
+      });
+      content += '│                                                              │\n';
+      content += `│  医生质控排名 TOP 5：                                          │\n`;
+      content += '│  ── 排名 ──┬── 医生姓名 ─────┬── 质控分 ─┬── 合格率 ─┬ 病例 │\n';
+      report.topDoctors.forEach((doc, idx) => {
+        const row = `    ${String(doc.rank).padEnd(4)}    ${doc.name.padEnd(14)} ${String(doc.score.toFixed(1)).padStart(6)}    ${String(doc.passRate + '%').padStart(6)}   ${String(doc.caseCount).padStart(4)}`;
+        content += `│${row.padEnd(62)}│\n`;
+      });
+      content += '│                                                              │\n';
+      content += `│  本月整改重点问题改进建议：                                   │\n`;
+      tips.forEach(t => {
+        content += `│  ${t.replace(/^[①②③④]/, '').trim().padEnd(60)}│\n`;
+      });
+      content += '└──────────────────────────────────────────────────────────────┘\n\n';
+      
+      content += '════════════════════════════════════════════════════════════════\n';
       content += `  报告月份：    ${monthLabel} (${month})\n`;
       content += '  报告生成时间：' + new Date().toLocaleString('zh-CN') + '\n';
       content += '  报告生成系统：医美影像质控管理平台\n';
-      content += '\n========================================\n';
+      content += '  本报告数据随质控动态实时更新，仅供内部管理使用\n';
+      content += '════════════════════════════════════════════════════════════════\n';
       
-      const filename = `医美影像质控简报_${month}.txt`;
+      const filename = `医美影像质控总部汇报_${month}.txt`;
       return { content, filename };
+    },
+
+    getTrendForSubject: (subjectId, subjectType, subjectName) => {
+      const state = get();
+      const seed = subjectId.charCodeAt(subjectId.length - 1) + subjectName.length;
+      return MONTHS.map((month, i) => {
+        const monthIdx = i;
+        const factor = 1 - monthIdx * 0.08;
+        const baseScore = subjectType === 'store' ? 88 : 90;
+        const score = Math.max(70, Math.min(98, baseScore - monthIdx * 0.8 + ((seed * (i + 1)) % 7)));
+        const passRate = Math.max(62, Math.min(98, score - 2 + ((seed * (i + 2)) % 5)));
+        const caseCount = Math.max(5, Math.round((subjectType === 'store' ? 60 : 25) * factor + (seed % 6)));
+        const rectificationCount = Math.max(0, Math.round(caseCount * (1 - passRate / 100) + (seed % 3)));
+        return {
+          month,
+          monthLabel: getMonthLabel(month),
+          score,
+          passRate,
+          caseCount,
+          rectificationCount,
+        } as TrendPoint;
+      }).reverse();
+    },
+
+    getRectIdsForSubjectMonth: (subjectId, subjectType, month) => {
+      const state = get();
+      const rects = state.rectifications.filter(r => {
+        const rectMonth = r.createdAt ? r.createdAt.slice(0, 7) : '2026-06';
+        if (rectMonth !== month) return false;
+        if (subjectType === 'store') return r.storeId === subjectId || r.storeName.includes(subjectId.slice(0, 4));
+        return r.handlerName === subjectId;
+      });
+      return rects.map(r => r.id);
+    },
+
+    getAuditRecords: () => {
+      const state = get();
+      return state.rectifications.map(r => {
+        const auditEvents = r.timeline.filter(t => t.action.includes('审核') || t.action.includes('提交'));
+        const lastAudit = auditEvents[auditEvents.length - 1];
+        const hasSubmit = r.timeline.some(t => t.action === '提交补拍');
+        let result: AuditRecord['result'] = 'pending';
+        if (r.status === 'completed') result = 'pass';
+        else if ((r.rejectCount || 0) > 0 && r.status === 'processing') result = 'reject';
+        else if (r.status === 'submitted') result = 'pending';
+        else if (!hasSubmit) result = 'pending';
+        else if (lastAudit?.action.includes('驳回')) result = 'reject';
+
+        const submitItem = r.timeline.find(t => t.action === '提交补拍');
+        const auditItem = r.timeline.find(t => t.action === '审核通过' || t.action === '审核驳回');
+        const rejectAuditItems = r.timeline.filter(t => t.action === '审核驳回');
+
+        return {
+          id: `audit-${r.id}`,
+          rectId: r.id,
+          storeId: r.storeId,
+          storeName: r.storeName,
+          handlerName: r.handlerName,
+          auditorName: auditItem?.operator || '张督导',
+          submitTime: submitItem?.time || r.createdAt,
+          auditTime: auditItem?.time,
+          result,
+          rejectReason: rejectAuditItems.length > 0
+            ? rejectAuditItems[rejectAuditItems.length - 1].description
+                .replace(/审核驳回（第\d+次）：?/, '').trim() || '整改不合格'
+            : r.lastRejectReason,
+          rejectCount: r.rejectCount || 0,
+          photos: r.photos.map(p => ({
+            id: p.id,
+            beforeUrl: p.before.url,
+            afterUrl: p.after?.url,
+            angle: p.before.angle,
+            node: p.before.node,
+            status: p.status,
+            rejectReason: p.rejectReason,
+          })),
+          patientName: r.patientName,
+          projectName: r.projectName,
+          issueSummary: r.issues,
+          month: r.createdAt ? r.createdAt.slice(0, 7) : '2026-06',
+        } as AuditRecord;
+      }).filter(ar => ar.submitTime && ar.submitTime !== '');
     },
   };
 });

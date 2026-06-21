@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Search,
@@ -23,10 +23,20 @@ import {
   Eye,
   RefreshCw,
   Shield,
+  List,
+  BarChart3,
+  SlidersHorizontal,
+  X as CloseIcon,
+  Store,
+  ClipboardList,
+  ThumbsUp,
+  ThumbsDown,
+  RotateCcw,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { getStatusText, getPriorityText, classNames, getDaysRemaining, formatDate } from '@/utils';
-import type { Rectification, Photo } from '@/types';
+import type { Rectification, Photo, AuditRecord } from '@/types';
+import { QUALITY_ISSUES } from '@/types';
 
 const statusTabs = [
   { key: 'all', label: '全部', icon: Filter },
@@ -37,6 +47,14 @@ const statusTabs = [
   { key: 'overdue', label: '已超时', icon: XCircle },
 ];
 
+const issueLabel = (issueId: string): string => {
+  if (!issueId) return issueId;
+  const found = QUALITY_ISSUES.find(i => i.id === issueId);
+  if (found) return found.label;
+  const foundByLabel = QUALITY_ISSUES.find(i => i.label === issueId);
+  return foundByLabel?.label || issueId;
+};
+
 export default function Rectification() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -45,7 +63,54 @@ export default function Rectification() {
     return <RectificationDetail />;
   }
   
-  return <RectificationList />;
+  return <RectificationMain />;
+}
+
+function RectificationMain() {
+  const [viewMode, setViewMode] = useState<'tasks' | 'audit'>('tasks');
+  return (
+    <div className="space-y-6 animate-slide-up">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold text-ink-900 font-serif">整改跟踪</h1>
+          <p className="text-sm text-ink-500 mt-1">整改任务下发、跟踪与审核记录复盘</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 bg-ink-50 rounded-sm p-1">
+            <button
+              onClick={() => setViewMode('tasks')}
+              className={classNames(
+                'px-4 py-2 text-sm rounded-sm transition-colors flex items-center gap-2',
+                viewMode === 'tasks'
+                  ? 'bg-white text-primary-600 shadow-sm font-medium'
+                  : 'text-ink-500 hover:text-ink-700'
+              )}
+            >
+              <List className="w-4 h-4" />
+              任务列表
+            </button>
+            <button
+              onClick={() => setViewMode('audit')}
+              className={classNames(
+                'px-4 py-2 text-sm rounded-sm transition-colors flex items-center gap-2',
+                viewMode === 'audit'
+                  ? 'bg-white text-primary-600 shadow-sm font-medium'
+                  : 'text-ink-500 hover:text-ink-700'
+              )}
+            >
+              <BarChart3 className="w-4 h-4" />
+              审核记录
+            </button>
+          </div>
+          <button className="btn-primary flex items-center gap-2 ml-2">
+            <Send className="w-4 h-4" />
+            批量下发
+          </button>
+        </div>
+      </div>
+      {viewMode === 'tasks' ? <RectificationList /> : <AuditRecordsView />}
+    </div>
+  );
 }
 
 function RectificationList() {
@@ -94,18 +159,7 @@ function RectificationList() {
   };
 
   return (
-    <div className="space-y-6 animate-slide-up">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-ink-900 font-serif">整改跟踪</h1>
-          <p className="text-sm text-ink-500 mt-1">整改任务下发、跟踪与审核管理</p>
-        </div>
-        <button className="btn-primary flex items-center gap-2">
-          <Send className="w-4 h-4" />
-          批量下发
-        </button>
-      </div>
-
+    <>
       <div className="grid grid-cols-6 gap-4">
         {statusTabs.map(tab => {
           const Icon = tab.icon;
@@ -242,7 +296,7 @@ function RectificationList() {
                       <div className="flex items-center gap-1">
                         {rect.issues.slice(0, 3).map((issue, idx) => (
                           <span key={idx} className="text-xs bg-ink-100 text-ink-600 px-2 py-0.5 rounded-sm">
-                            {issue}
+                            {issueLabel(issue)}
                           </span>
                         ))}
                         {rect.issues.length > 3 && (
@@ -272,6 +326,443 @@ function RectificationList() {
               </div>
             );
           })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function AuditRecordsView() {
+  const navigate = useNavigate();
+  const { rectifications, stores, getAuditRecords } = useAppStore();
+  const auditRecords = getAuditRecords();
+  
+  const [storeFilter, setStoreFilter] = useState('');
+  const [handlerFilter, setHandlerFilter] = useState('');
+  const [rejectFilter, setRejectFilter] = useState<string>('');
+  const [resultFilter, setResultFilter] = useState<string>('');
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [selectedRecord, setSelectedRecord] = useState<AuditRecord | null>(null);
+  const [searchText, setSearchText] = useState('');
+
+  const handlerList = useMemo(() => {
+    const list = [...new Set(auditRecords.map(r => r.handlerName))];
+    return list.sort();
+  }, [auditRecords]);
+
+  const filteredRecords = useMemo(() => {
+    return auditRecords.filter(r => {
+      if (storeFilter && r.storeId !== storeFilter && !r.storeName.includes(storeFilter.slice(0, 4))) return false;
+      if (handlerFilter && r.handlerName !== handlerFilter) return false;
+      if (rejectFilter !== '') {
+        const rf = parseInt(rejectFilter);
+        if (rf === 0 && r.rejectCount !== 0) return false;
+        if (rf === 1 && r.rejectCount < 1) return false;
+        if (rf === 2 && (r.rejectCount < 2 || r.rejectCount > 2)) return false;
+        if (rf === 3 && r.rejectCount < 3) return false;
+      }
+      if (resultFilter && r.result !== resultFilter) return false;
+      if (searchText) {
+        const q = searchText.toLowerCase();
+        const hits = r.patientName.includes(searchText) || r.projectName.includes(searchText) ||
+          r.issueSummary.join(',').toLowerCase().includes(q) ||
+          (r.rejectReason && r.rejectReason.toLowerCase().includes(q));
+        if (!hits) return false;
+      }
+      return true;
+    });
+  }, [auditRecords, storeFilter, handlerFilter, rejectFilter, resultFilter, searchText]);
+
+  const stats = useMemo(() => ({
+    total: auditRecords.length,
+    pass: auditRecords.filter(r => r.result === 'pass').length,
+    reject: auditRecords.filter(r => r.result === 'reject').length,
+    pending: auditRecords.filter(r => r.result === 'pending').length,
+    avgRejects: auditRecords.length > 0
+      ? (auditRecords.reduce((s, r) => s + r.rejectCount, 0) / auditRecords.length).toFixed(2)
+      : '0',
+  }), [auditRecords]);
+
+  const openDetail = (rec: AuditRecord) => {
+    setSelectedRecord(rec);
+    setDetailOpen(true);
+  };
+
+  return (
+    <>
+      <div className="grid grid-cols-5 gap-4">
+        <div className="card-static p-4 border-l-4 border-primary-500">
+          <p className="text-xs text-ink-500 mb-1">总审核记录</p>
+          <p className="text-2xl font-semibold text-ink-900 font-serif">{stats.total}</p>
+        </div>
+        <div className="card-static p-4 border-l-4 border-success-500">
+          <p className="text-xs text-ink-500 mb-1">审核通过</p>
+          <p className="text-2xl font-semibold text-success-600 font-serif">{stats.pass}</p>
+          <p className="text-xs text-ink-400 mt-1">{auditRecords.length > 0 ? ((stats.pass / auditRecords.length) * 100).toFixed(1) : 0}% 通过率</p>
+        </div>
+        <div className="card-static p-4 border-l-4 border-danger-500">
+          <p className="text-xs text-ink-500 mb-1">被驳回</p>
+          <p className="text-2xl font-semibold text-danger-600 font-serif">{stats.reject}</p>
+          <p className="text-xs text-ink-400 mt-1">{auditRecords.length > 0 ? ((stats.reject / auditRecords.length) * 100).toFixed(1) : 0}% 返工率</p>
+        </div>
+        <div className="card-static p-4 border-l-4 border-warning-500">
+          <p className="text-xs text-ink-500 mb-1">待审核</p>
+          <p className="text-2xl font-semibold text-warning-600 font-serif">{stats.pending}</p>
+        </div>
+        <div className="card-static p-4 border-l-4 border-accent-500">
+          <p className="text-xs text-ink-500 mb-1">平均驳回次数</p>
+          <p className="text-2xl font-semibold text-accent-600 font-serif">{stats.avgRejects} 次</p>
+        </div>
+      </div>
+
+      <div className="card-static p-4">
+        <div className="flex items-center gap-4 flex-wrap">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-primary-500" />
+            <span className="text-sm font-medium text-ink-700">筛选条件：</span>
+          </div>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+            <input
+              type="text"
+              placeholder="搜索患者/项目/原因..."
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              className="w-56 pl-8 pr-3 py-1.5 text-sm border border-ink-200 rounded-sm focus:outline-none focus:border-primary-400"
+            />
+          </div>
+          <select
+            value={storeFilter}
+            onChange={(e) => setStoreFilter(e.target.value)}
+            className="text-sm border border-ink-200 rounded-sm px-3 py-1.5 focus:outline-none focus:border-primary-400 bg-white min-w-[140px]"
+          >
+            <option value="">全部门店</option>
+            {stores.map(s => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+          <select
+            value={handlerFilter}
+            onChange={(e) => setHandlerFilter(e.target.value)}
+            className="text-sm border border-ink-200 rounded-sm px-3 py-1.5 focus:outline-none focus:border-primary-400 bg-white min-w-[140px]"
+          >
+            <option value="">全部处理人</option>
+            {handlerList.map(h => (
+              <option key={h} value={h}>{h}</option>
+            ))}
+          </select>
+          <select
+            value={rejectFilter}
+            onChange={(e) => setRejectFilter(e.target.value)}
+            className="text-sm border border-ink-200 rounded-sm px-3 py-1.5 focus:outline-none focus:border-primary-400 bg-white min-w-[130px]"
+          >
+            <option value="">驳回次数不限</option>
+            <option value="0">从未驳回</option>
+            <option value="1">≥1次</option>
+            <option value="2">≥2次</option>
+            <option value="3">≥3次（高返工）</option>
+          </select>
+          <select
+            value={resultFilter}
+            onChange={(e) => setResultFilter(e.target.value)}
+            className="text-sm border border-ink-200 rounded-sm px-3 py-1.5 focus:outline-none focus:border-primary-400 bg-white min-w-[120px]"
+          >
+            <option value="">全部状态</option>
+            <option value="pass">审核通过</option>
+            <option value="reject">被驳回</option>
+            <option value="pending">待审核</option>
+          </select>
+          <span className="text-xs text-ink-400 ml-auto">筛选结果：<span className="font-semibold text-ink-700">{filteredRecords.length}</span>条</span>
+        </div>
+      </div>
+
+      <div className="card-static overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-ink-50 text-left text-ink-600 text-xs uppercase">
+                <th className="px-4 py-3 font-medium">门店</th>
+                <th className="px-4 py-3 font-medium">处理人</th>
+                <th className="px-4 py-3 font-medium">项目/患者</th>
+                <th className="px-4 py-3 font-medium">问题摘要</th>
+                <th className="px-4 py-3 font-medium">提交时间</th>
+                <th className="px-4 py-3 font-medium">审核结果</th>
+                <th className="px-4 py-3 font-medium">驳回次数</th>
+                <th className="px-4 py-3 font-medium">驳回原因</th>
+                <th className="px-4 py-3 font-medium text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-50">
+              {filteredRecords.map(rec => (
+                <tr
+                  key={rec.id}
+                  className="hover:bg-primary-50/30 transition-colors cursor-pointer"
+                  onClick={() => openDetail(rec)}
+                >
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Store className="w-3.5 h-3.5 text-primary-500" />
+                      <span className="font-medium text-ink-900">{rec.storeName}</span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <User className="w-3.5 h-3.5 text-ink-400" />
+                      <span className="text-ink-700">{rec.handlerName}</span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <p className="font-medium text-ink-900">{rec.projectName}</p>
+                    <p className="text-xs text-ink-400">{rec.patientName}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1 max-w-[200px]">
+                      {rec.issueSummary.slice(0, 2).map((is, i) => (
+                        <span key={i} className="text-[10px] bg-danger-100 text-danger-700 px-1.5 py-0.5 rounded">
+                          {issueLabel(is)}
+                        </span>
+                      ))}
+                      {rec.issueSummary.length > 2 && (
+                        <span className="text-[10px] text-ink-400">+{rec.issueSummary.length - 2}</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-ink-600 text-xs whitespace-nowrap">
+                    {formatDate(rec.submitTime, 'MM-DD HH:mm')}
+                  </td>
+                  <td className="px-4 py-3">
+                    {rec.result === 'pass' && <span className="tag tag-success flex items-center gap-1 w-fit"><Check className="w-3 h-3" />通过</span>}
+                    {rec.result === 'reject' && <span className="tag tag-danger flex items-center gap-1 w-fit"><X className="w-3 h-3" />驳回</span>}
+                    {rec.result === 'pending' && <span className="tag tag-default flex items-center gap-1 w-fit"><Clock className="w-3 h-3" />待审核</span>}
+                  </td>
+                  <td className="px-4 py-3">
+                    {rec.rejectCount === 0 ? (
+                      <span className="text-xs text-success-600 font-medium">0 次</span>
+                    ) : rec.rejectCount >= 3 ? (
+                      <span className="text-xs text-danger-600 font-bold bg-danger-50 px-2 py-0.5 rounded">{rec.rejectCount} 次 ⚠</span>
+                    ) : (
+                      <span className="text-xs text-warning-600 font-bold">{rec.rejectCount} 次</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 max-w-[200px]">
+                    {rec.rejectReason ? (
+                      <p className="text-xs text-danger-600 truncate">{rec.rejectReason}</p>
+                    ) : (
+                      <span className="text-xs text-ink-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); openDetail(rec); }}
+                      className="btn-link text-primary-600 flex items-center gap-1 justify-end ml-auto"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      详情
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); navigate(`/rectification/${rec.rectId}`); }}
+                      className="btn-link text-ink-600 flex items-center gap-1 justify-end ml-auto mt-1"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      原任务
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {filteredRecords.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-12 text-center text-ink-400">
+                    暂无符合条件的审核记录
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {detailOpen && selectedRecord && (
+        <AuditRecordDetailModal
+          record={selectedRecord}
+          onClose={() => setDetailOpen(false)}
+          onJumpTask={() => { setDetailOpen(false); navigate(`/rectification/${selectedRecord.rectId}`); }}
+        />
+      )}
+    </>
+  );
+}
+
+function AuditRecordDetailModal({ record, onClose, onJumpTask }: {
+  record: AuditRecord;
+  onClose: () => void;
+  onJumpTask: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in" onClick={onClose}>
+      <div
+        className="bg-white rounded-md shadow-xl w-[960px] max-h-[90vh] overflow-auto animate-slide-up"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="p-5 border-b border-ink-100 flex items-start justify-between sticky top-0 bg-white z-10">
+          <div>
+            <p className="text-xs text-ink-400 mb-1">审核复盘详情 · 任务编号 {record.rectId}</p>
+            <h3 className="text-lg font-semibold text-ink-900 font-serif flex items-center gap-3">
+              <ClipboardList className="w-5 h-5 text-primary-600" />
+              {record.projectName} · {record.patientName}
+            </h3>
+            <div className="flex items-center gap-4 mt-2 text-xs">
+              <span className="text-ink-500 flex items-center gap-1"><Store className="w-3 h-3" />{record.storeName}</span>
+              <span className="text-ink-500 flex items-center gap-1"><User className="w-3 h-3" />处理人：{record.handlerName}</span>
+              <span className="text-ink-500 flex items-center gap-1"><User className="w-3 h-3" />审核人：{record.auditorName}</span>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 hover:bg-ink-100 rounded-sm transition-colors"
+          >
+            <CloseIcon className="w-5 h-5 text-ink-500" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-6">
+          <div className="grid grid-cols-4 gap-4">
+            <div className="card-static p-4">
+              <p className="text-xs text-ink-500 mb-1">提交时间</p>
+              <p className="text-sm font-semibold text-ink-900">{formatDate(record.submitTime, 'YYYY-MM-DD HH:mm')}</p>
+            </div>
+            <div className="card-static p-4">
+              <p className="text-xs text-ink-500 mb-1">审核时间</p>
+              <p className="text-sm font-semibold text-ink-900">
+                {record.auditTime ? formatDate(record.auditTime, 'YYYY-MM-DD HH:mm') : '—'}
+              </p>
+            </div>
+            <div className="card-static p-4">
+              <p className="text-xs text-ink-500 mb-1">审核结论</p>
+              {record.result === 'pass' && (
+                <p className="text-sm font-semibold text-success-600 flex items-center gap-1"><ThumbsUp className="w-4 h-4" />审核通过</p>
+              )}
+              {record.result === 'reject' && (
+                <p className="text-sm font-semibold text-danger-600 flex items-center gap-1"><ThumbsDown className="w-4 h-4" />审核驳回</p>
+              )}
+              {record.result === 'pending' && (
+                <p className="text-sm font-semibold text-warning-600 flex items-center gap-1"><Clock className="w-4 h-4" />待审核</p>
+              )}
+            </div>
+            <div className={classNames(
+              'card-static p-4',
+              record.rejectCount >= 3 && 'border-l-4 border-danger-500'
+            )}>
+              <p className="text-xs text-ink-500 mb-1">驳回次数</p>
+              <p className="text-sm font-semibold text-ink-900 flex items-center gap-2">
+                <RotateCcw className={classNames('w-4 h-4', record.rejectCount > 0 ? 'text-danger-500' : 'text-ink-300')} />
+                {record.rejectCount} 次
+                {record.rejectCount >= 3 && <span className="tag tag-danger text-[10px]">高返工</span>}
+              </p>
+            </div>
+          </div>
+
+          {record.rejectReason && (
+            <div className="card-static p-4 border-l-4 border-danger-500 bg-danger-50/20">
+              <h4 className="text-sm font-semibold text-danger-700 mb-2 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4" />
+                驳回原因
+              </h4>
+              <p className="text-sm text-ink-700 bg-white p-3 rounded-sm border border-danger-100">
+                {record.rejectReason}
+              </p>
+            </div>
+          )}
+
+          <div className="card-static p-4">
+            <h4 className="text-sm font-semibold text-ink-900 mb-4 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-danger-600" />
+              问题摘要（共 {record.issueSummary.length} 项）
+            </h4>
+            <div className="flex flex-wrap gap-2">
+              {record.issueSummary.map((iss, i) => (
+                <span key={i} className="tag tag-danger text-xs">
+                  {i + 1}. {issueLabel(iss)}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="card-static p-4">
+            <h4 className="text-sm font-semibold text-ink-900 mb-4 flex items-center gap-2">
+              <ImageIcon className="w-4 h-4 text-primary-600" />
+              提交照片对比（共 {record.photos.length} 组）
+            </h4>
+            <div className="space-y-4">
+              {record.photos.map((ph, idx) => (
+                <div key={ph.id} className={classNames(
+                  'border rounded-sm overflow-hidden',
+                  ph.status === 'rejected' && 'border-danger-300 bg-danger-50/20',
+                  ph.status === 'approved' && 'border-success-300 bg-success-50/20',
+                  ph.status === 'submitted' && 'border-primary-200',
+                  ph.status === 'pending' && 'border-ink-200',
+                )}>
+                  <div className="bg-ink-50 px-4 py-2 border-b border-ink-100 flex items-center justify-between">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <span className="text-sm font-medium text-ink-700">
+                        第 {idx + 1} 组：{ph.angle} · {ph.node}
+                      </span>
+                      {ph.status === 'approved' && <span className="tag tag-success text-xs">审核通过</span>}
+                      {ph.status === 'rejected' && <span className="tag tag-danger text-xs">已驳回</span>}
+                      {ph.status === 'submitted' && <span className="tag tag-info text-xs">待审核</span>}
+                      {ph.status === 'pending' && !ph.afterUrl && <span className="tag tag-warning text-xs">未上传</span>}
+                      {ph.status === 'pending' && ph.afterUrl && <span className="tag tag-default text-xs">已上传</span>}
+                    </div>
+                    {ph.rejectReason && (
+                      <span className="text-xs text-danger-600 bg-danger-50 px-2 py-1 rounded-sm">
+                        原因：{ph.rejectReason}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex">
+                    <div className="flex-1 p-3 border-r border-ink-100">
+                      <p className="text-xs text-ink-400 mb-2 font-medium">整改前（问题照片）</p>
+                      <div className="aspect-video bg-ink-100 rounded-sm overflow-hidden">
+                        <img src={ph.beforeUrl} alt="" className="w-full h-full object-cover" />
+                      </div>
+                    </div>
+                    <div className="w-10 flex items-center justify-center bg-ink-50">
+                      <ArrowRight className="w-5 h-5 text-ink-300" />
+                    </div>
+                    <div className="flex-1 p-3">
+                      <p className="text-xs text-ink-400 mb-2 font-medium">整改后（提交版本）</p>
+                      {ph.afterUrl ? (
+                        <div className="aspect-video bg-ink-100 rounded-sm overflow-hidden">
+                          <img src={ph.afterUrl} alt="" className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <div className="aspect-video bg-ink-50 rounded-sm border border-dashed border-ink-200 flex items-center justify-center text-ink-300 text-xs">
+                          未提交
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 border-t border-ink-100 flex justify-between items-center sticky bottom-0 bg-white">
+          {record.rejectCount >= 2 && (
+            <div className="flex items-center gap-2 text-xs text-danger-600 bg-danger-50 px-3 py-1.5 rounded-sm border border-danger-200">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              该门店处理人累计返工次数偏高，建议进行针对性培训
+            </div>
+          )}
+          <div className="flex gap-3 ml-auto">
+            <button onClick={onClose} className="btn-outline">
+              关闭
+            </button>
+            <button onClick={onJumpTask} className="btn-primary flex items-center gap-2">
+              <Eye className="w-4 h-4" />
+              打开整改详情
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -444,7 +935,7 @@ function RectificationDetail() {
                       <div className="flex flex-wrap gap-1">
                         {detail.issues.length > 0 ? detail.issues.map((issue, i) => (
                           <span key={i} className="text-[11px] bg-danger-100 text-danger-700 px-1.5 py-0.5 rounded">
-                            {issue}
+                            {issueLabel(issue)}
                           </span>
                         )) : (
                           <span className="text-[11px] bg-danger-100 text-danger-700 px-1.5 py-0.5 rounded">
@@ -664,7 +1155,7 @@ function RectificationDetail() {
               {rect.issues.map((issue, idx) => (
                 <div key={idx} className="flex items-start gap-2 p-2 bg-danger-50 rounded-sm">
                   <AlertTriangle className="w-4 h-4 text-danger-500 flex-shrink-0 mt-0.5" />
-                  <span className="text-sm text-danger-700">{issue}</span>
+                  <span className="text-sm text-danger-700">{issueLabel(issue)}</span>
                 </div>
               ))}
             </div>
@@ -738,8 +1229,8 @@ function RectificationDetail() {
       </div>
 
       {rejectModalOpen && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in">
-          <div className="bg-white rounded-md shadow-xl w-[480px] p-6 animate-slide-up">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in" onClick={() => setRejectModalOpen(false)}>
+          <div className="bg-white rounded-md shadow-xl w-[480px] p-6 animate-slide-up" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold text-ink-900 font-serif mb-2 flex items-center gap-2">
               <XCircle className="w-5 h-5 text-danger-500" />
               驳回整改
