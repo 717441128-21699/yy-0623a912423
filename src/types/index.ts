@@ -36,6 +36,7 @@ export interface CaseItem {
   status: 'pending' | 'inspecting' | 'qualified' | 'rectifying';
   hasAuthorization: boolean;
   hasRecoveryPhotos: boolean;
+  isMasked: boolean;
   createdAt: string;
 }
 

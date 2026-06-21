@@ -20,10 +20,7 @@ export default function Templates() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { templates } = useAppStore();
-  
-  if (id) {
-    return <TemplateDetail />;
-  }
+
   const [searchText, setSearchText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'inactive'>('all');
@@ -37,6 +34,10 @@ export default function Templates() {
     if (filterStatus === 'inactive' && t.isActive) return false;
     return true;
   });
+
+  if (id) {
+    return <TemplateDetail />;
+  }
 
   return (
     <div className="space-y-6 animate-slide-up">

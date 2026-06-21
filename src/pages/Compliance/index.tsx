@@ -15,14 +15,17 @@ import {
   AlertTriangle,
   CheckCircle,
   XCircle,
+  Ban,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { classNames, formatDate } from '@/utils';
 
 export default function Compliance() {
-  const { cases } = useAppStore();
+  const { cases, maskCase, unmaskCase, batchMaskCases } = useAppStore();
   const [searchText, setSearchText] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'authorized' | 'unauthorized'>('all');
+  const [filterMasked, setFilterMasked] = useState<'all' | 'masked' | 'unmasked'>('all');
   const [showRecoveryFilter, setShowRecoveryFilter] = useState(false);
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
 
@@ -30,9 +33,24 @@ export default function Compliance() {
     if (searchText && !c.patientName.includes(searchText) && !c.projectName.includes(searchText)) return false;
     if (filterStatus === 'authorized' && !c.hasAuthorization) return false;
     if (filterStatus === 'unauthorized' && c.hasAuthorization) return false;
+    if (filterMasked === 'masked' && !c.isMasked) return false;
+    if (filterMasked === 'unmasked' && c.isMasked) return false;
     if (showRecoveryFilter && !c.hasRecoveryPhotos) return false;
     return true;
   });
+
+  const handleMask = (caseId: string) => {
+    maskCase(caseId);
+  };
+
+  const handleUnmask = (caseId: string) => {
+    unmaskCase(caseId);
+  };
+
+  const handleBatchMask = () => {
+    batchMaskCases(selectedCases);
+    setSelectedCases([]);
+  };
 
   const toggleSelect = (caseId: string) => {
     setSelectedCases(prev => 
@@ -55,6 +73,7 @@ export default function Compliance() {
     authorized: cases.filter(c => c.hasAuthorization).length,
     unauthorized: cases.filter(c => !c.hasAuthorization).length,
     hasRecovery: cases.filter(c => c.hasRecoveryPhotos).length,
+    masked: cases.filter(c => c.isMasked).length,
   };
 
   return (
@@ -76,7 +95,7 @@ export default function Compliance() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-5">
+      <div className="grid grid-cols-5 gap-5">
         <div className="stat-card">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm text-ink-600 font-medium">案例总数</p>
@@ -115,6 +134,15 @@ export default function Compliance() {
           </div>
           <p className="text-3xl font-semibold text-warning-600 font-serif">{stats.hasRecovery}</p>
           <p className="text-xs text-ink-400 mt-2">需屏蔽不适宜公开照片</p>
+        </div>
+
+        <div className="stat-card">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-sm text-ink-600 font-medium">已屏蔽</p>
+            <Ban className="w-5 h-5 text-ink-500" />
+          </div>
+          <p className="text-3xl font-semibold text-ink-700 font-serif">{stats.masked}</p>
+          <p className="text-xs text-ink-400 mt-2">已屏蔽不可直接查看</p>
         </div>
       </div>
 
@@ -162,6 +190,27 @@ export default function Compliance() {
               />
               <span className="text-sm text-ink-600">仅显示含恢复期照片</span>
             </label>
+
+            <div className="flex items-center gap-1 bg-ink-50 rounded-sm p-1">
+              {[
+                { value: 'all', label: '全部屏蔽' },
+                { value: 'masked', label: '已屏蔽' },
+                { value: 'unmasked', label: '未屏蔽' },
+              ].map(tab => (
+                <button
+                  key={tab.value}
+                  onClick={() => setFilterMasked(tab.value as 'all' | 'masked' | 'unmasked')}
+                  className={classNames(
+                    'px-3 py-1.5 text-xs rounded-sm transition-colors',
+                    filterMasked === tab.value
+                      ? 'bg-white text-primary-600 shadow-sm font-medium'
+                      : 'text-ink-500 hover:text-ink-700'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
           
           <div className="flex items-center gap-3">
@@ -192,6 +241,7 @@ export default function Compliance() {
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">门店</th>
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">医生</th>
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">授权状态</th>
+                <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">屏蔽状态</th>
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">恢复期照片</th>
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">授权有效期</th>
                 <th className="text-left text-xs font-medium text-ink-500 uppercase tracking-wider py-3 px-4">操作</th>
@@ -216,19 +266,32 @@ export default function Compliance() {
                             src={caseItem.photos[0].url}
                             alt=""
                             className={classNames(
-                              'w-full h-full object-cover',
-                              !caseItem.hasAuthorization && 'blur-sm'
+                              'w-full h-full object-cover transition-all duration-300',
+                              caseItem.isMasked && 'blur-lg scale-110 brightness-50',
+                              !caseItem.hasAuthorization && !caseItem.isMasked && 'blur-sm'
                             )}
                           />
                         )}
-                        {!caseItem.hasAuthorization && (
-                          <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                        {(caseItem.isMasked || !caseItem.hasAuthorization) && (
+                          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                             <EyeOff className="w-4 h-4 text-white" />
+                          </div>
+                        )}
+                        {caseItem.isMasked && (
+                          <div className="absolute top-0 left-0 right-0 bg-ink-900/80 text-white text-[10px] text-center py-0.5">
+                            已屏蔽
                           </div>
                         )}
                       </div>
                       <div>
-                        <p className="font-medium text-ink-900">{caseItem.projectName}</p>
+                        <div className="flex items-center gap-2">
+                          <p className={classNames(
+                            'font-medium',
+                            caseItem.isMasked ? 'text-ink-400' : 'text-ink-900'
+                          )}>
+                            {caseItem.projectName}
+                          </p>
+                        </div>
                         <p className="text-xs text-ink-500">{caseItem.patientName}</p>
                       </div>
                     </div>
@@ -249,6 +312,19 @@ export default function Compliance() {
                       <span className="tag tag-danger inline-flex items-center gap-1">
                         <XCircle className="w-3 h-3" />
                         未授权
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-4 px-4">
+                    {caseItem.isMasked ? (
+                      <span className="tag tag-default inline-flex items-center gap-1 bg-ink-100 text-ink-600">
+                        <Ban className="w-3 h-3" />
+                        已屏蔽
+                      </span>
+                    ) : (
+                      <span className="tag tag-success inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        正常
                       </span>
                     )}
                   </td>
@@ -279,11 +355,21 @@ export default function Compliance() {
                           上传授权
                         </button>
                       )}
-                      {caseItem.hasRecoveryPhotos && (
-                        <button className="text-warning-600 hover:text-warning-700 text-sm">
+                      {caseItem.isMasked ? (
+                        <button
+                          onClick={() => handleUnmask(caseItem.id)}
+                          className="text-ink-600 hover:text-ink-700 text-sm"
+                        >
+                          取消屏蔽
+                        </button>
+                      ) : caseItem.hasRecoveryPhotos ? (
+                        <button
+                          onClick={() => handleMask(caseItem.id)}
+                          className="text-warning-600 hover:text-warning-700 text-sm"
+                        >
                           屏蔽处理
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -294,7 +380,7 @@ export default function Compliance() {
       </div>
 
       {selectedCases.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 ml-[120px] bg-white rounded-md shadow-lg border border-ink-100 px-5 py-3 flex items-center gap-4 z-50">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 ml-[120px] bg-white rounded-md shadow-lg border border-ink-100 px-5 py-3 flex items-center gap-4 z-50 animate-slide-up">
           <span className="text-sm text-ink-600">
             已选择 <span className="font-medium text-primary-600">{selectedCases.length}</span> 项
           </span>
@@ -302,10 +388,16 @@ export default function Compliance() {
           <button className="text-sm text-primary-600 hover:text-primary-700 font-medium">
             批量授权
           </button>
-          <button className="text-sm text-warning-600 hover:text-warning-700 font-medium">
+          <button
+            onClick={handleBatchMask}
+            className="text-sm text-warning-600 hover:text-warning-700 font-medium"
+          >
             批量屏蔽
           </button>
-          <button className="text-sm text-danger-600 hover:text-danger-700 font-medium">
+          <button
+            onClick={() => setSelectedCases([])}
+            className="text-sm text-danger-600 hover:text-danger-700 font-medium"
+          >
             取消选择
           </button>
         </div>

@@ -16,6 +16,9 @@ import {
   MapPin,
   Calendar,
   Image as ImageIcon,
+  AlertCircle,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { QUALITY_ISSUES } from '@/types';
@@ -25,7 +28,15 @@ import type { Photo } from '@/types';
 export default function InspectionDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { cases, setPhotoInspection, submitInspection, inspectionResults } = useAppStore();
+  const { 
+    cases, 
+    setPhotoInspection, 
+    submitInspection, 
+    inspectionResults,
+    setInspectionRemark,
+    checkMissingItems,
+    inspectionRemarks,
+  } = useAppStore();
   
   const caseItem = cases.find(c => c.id === id);
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
@@ -33,12 +44,24 @@ export default function InspectionDetail() {
   const [showStandard, setShowStandard] = useState(false);
   const [remark, setRemark] = useState('');
   const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [submitResult, setSubmitResult] = useState<{ success: boolean; rectId?: string } | null>(null);
+
+  const missingResult = checkMissingItems(id || '');
 
   useEffect(() => {
     setSelectedPhotoIdx(0);
     setSelectedIssues([]);
-    setRemark('');
+    setRemark(inspectionRemarks[id || ''] || '');
+    setShowSuccessModal(false);
+    setSubmitResult(null);
   }, [id]);
+
+  useEffect(() => {
+    if (id) {
+      setInspectionRemark(id, remark);
+    }
+  }, [remark, id, setInspectionRemark]);
 
   if (!caseItem) {
     return (
@@ -90,11 +113,13 @@ export default function InspectionDetail() {
   };
 
   const handleSubmit = () => {
-    submitInspection(id!);
-    navigate('/inspection');
+    const result = submitInspection(id!);
+    setSubmitResult(result);
+    setShowSuccessModal(true);
   };
 
   const allPhotosChecked = photos.every((_, idx) => inspectionResults[id!]?.[idx]);
+  const canSubmit = allPhotosChecked && !missingResult.hasMissingRequired;
 
   const getIssueLabel = (issueId: string) => {
     const issue = QUALITY_ISSUES.find(i => i.id === issueId);
@@ -136,10 +161,19 @@ export default function InspectionDetail() {
           <span className="text-sm text-ink-500">
             已检查 {Object.keys(inspectionResults[id!] || {}).length} / {photos.length} 张
           </span>
+          {missingResult.hasMissingRequired && (
+            <span className="text-xs text-danger-600 flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5" />
+              存在必拍缺项
+            </span>
+          )}
           <button
             onClick={handleSubmit}
-            disabled={!allPhotosChecked}
-            className="btn-primary flex items-center gap-2"
+            disabled={!canSubmit}
+            className={classNames(
+              'btn-primary flex items-center gap-2',
+              !canSubmit && 'opacity-60 cursor-not-allowed'
+            )}
           >
             <Send className="w-4 h-4" />
             提交质检
@@ -362,7 +396,205 @@ export default function InspectionDetail() {
             </div>
           </div>
         </div>
+
+        <div className="w-72 flex-shrink-0 flex flex-col gap-4 overflow-y-auto">
+          <div className="card-static p-4">
+            <h3 className="font-medium text-ink-900 text-sm mb-3 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-primary-500" />
+              必拍项检查
+            </h3>
+            
+            <div className="space-y-4">
+              <div>
+                <p className="text-xs font-medium text-ink-600 mb-2 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary-500"></span>
+                  必拍角度
+                  <span className="ml-auto text-ink-400">
+                    缺 {missingResult.missingAngles.filter(a => a.isRequired).length} 项
+                  </span>
+                </p>
+                {missingResult.missingAngles.length === 0 ? (
+                  <div className="flex items-center gap-2 text-xs text-success-600 bg-success-50 px-3 py-2 rounded-sm">
+                    <CheckCircle2 className="w-4 h-4" />
+                    全部齐全
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {missingResult.missingAngles.map(item => (
+                      <div
+                        key={item.name}
+                        className={classNames(
+                          'flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-sm',
+                          item.isRequired
+                            ? 'bg-danger-50 text-danger-700'
+                            : 'bg-warning-50 text-warning-700'
+                        )}
+                      >
+                        <X className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">{item.name}</span>
+                        {item.isRequired && (
+                          <span className="ml-auto text-[10px] bg-danger-500 text-white px-1.5 py-0.5 rounded">必拍</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-ink-600 mb-2 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent-500"></span>
+                  术后节点
+                  <span className="ml-auto text-ink-400">
+                    缺 {missingResult.missingNodes.filter(n => n.isRequired).length} 项
+                  </span>
+                </p>
+                {missingResult.missingNodes.length === 0 ? (
+                  <div className="flex items-center gap-2 text-xs text-success-600 bg-success-50 px-3 py-2 rounded-sm">
+                    <CheckCircle2 className="w-4 h-4" />
+                    全部齐全
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {missingResult.missingNodes.map(item => (
+                      <div
+                        key={item.name}
+                        className={classNames(
+                          'flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-sm',
+                          item.isRequired
+                            ? 'bg-danger-50 text-danger-700'
+                            : 'bg-warning-50 text-warning-700'
+                        )}
+                      >
+                        <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">{item.name}</span>
+                        {item.isRequired && (
+                          <span className="ml-auto text-[10px] bg-danger-500 text-white px-1.5 py-0.5 rounded">必拍</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {missingResult.hasMissingRequired && (
+              <div className="mt-4 p-3 bg-danger-50 border border-danger-200 rounded-sm">
+                <p className="text-xs text-danger-700 font-medium">
+                  ⚠️ 存在必拍缺项，无法提交质检
+                </p>
+                <p className="text-xs text-danger-600 mt-1">
+                  请先确认病例是否包含所有必拍角度和术后节点
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="card-static p-4">
+            <h3 className="font-medium text-ink-900 text-sm mb-3 flex items-center gap-2">
+              <FileText className="w-4 h-4 text-primary-500" />
+              质检进度
+            </h3>
+            <div className="space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-ink-500">已检查照片</span>
+                <span className="text-ink-900 font-medium">
+                  {Object.keys(inspectionResults[id!] || {}).length} / {photos.length}
+                </span>
+              </div>
+              <div className="h-2 bg-ink-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-primary-500 rounded-full transition-all duration-300"
+                  style={{ width: `${(Object.keys(inspectionResults[id!] || {}).length / photos.length) * 100}%` }}
+                />
+              </div>
+              <div className="flex gap-2 mt-3">
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="w-2.5 h-2.5 rounded-full bg-success-500"></span>
+                  <span className="text-ink-600">
+                    {photos.filter((_, idx) => inspectionResults[id!]?.[idx]?.status === 'qualified').length} 合格
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="w-2.5 h-2.5 rounded-full bg-warning-500"></span>
+                  <span className="text-ink-600">
+                    {photos.filter((_, idx) => inspectionResults[id!]?.[idx]?.status === 'retake').length} 重拍
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="w-2.5 h-2.5 rounded-full bg-danger-500"></span>
+                  <span className="text-ink-600">
+                    {photos.filter((_, idx) => inspectionResults[id!]?.[idx]?.status === 'reauthorize').length} 补授权
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
+
+      {showSuccessModal && submitResult && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fade-in">
+          <div className="bg-white rounded-md shadow-xl w-96 p-6 animate-slide-up">
+            <div className="flex flex-col items-center text-center">
+              <div className={classNames(
+                'w-16 h-16 rounded-full flex items-center justify-center mb-4',
+                submitResult.rectId ? 'bg-warning-100' : 'bg-success-100'
+              )}>
+                {submitResult.rectId ? (
+                  <AlertTriangle className="w-8 h-8 text-warning-600" />
+                ) : (
+                  <CheckCircle2 className="w-8 h-8 text-success-600" />
+                )}
+              </div>
+              <h3 className="text-lg font-semibold text-ink-900 font-serif mb-2">
+                {submitResult.rectId ? '质检提交成功' : '质检通过'}
+              </h3>
+              <p className="text-sm text-ink-600 mb-6">
+                {submitResult.rectId
+                  ? '已自动生成整改任务并下发至对应门店'
+                  : '该病例所有照片均合格，已标记为通过'}
+              </p>
+              
+              {submitResult.rectId && (
+                <div className="w-full bg-ink-50 rounded-sm p-3 mb-6 text-left">
+                  <div className="flex justify-between text-sm mb-2">
+                    <span className="text-ink-500">整改任务编号</span>
+                    <span className="text-ink-900 font-mono text-xs">{submitResult.rectId}</span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-ink-500">处理时限</span>
+                    <span className="text-warning-600">3天内</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-3 w-full">
+                <button
+                  onClick={() => {
+                    setShowSuccessModal(false);
+                    navigate('/inspection');
+                  }}
+                  className="flex-1 btn-outline"
+                >
+                  返回列表
+                </button>
+                {submitResult.rectId && (
+                  <button
+                    onClick={() => {
+                      setShowSuccessModal(false);
+                      navigate('/rectification');
+                    }}
+                    className="flex-1 btn-primary"
+                  >
+                    查看整改
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

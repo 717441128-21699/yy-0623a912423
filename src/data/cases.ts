@@ -1,16 +1,21 @@
 import type { CaseItem, Photo } from '@/types';
 import { mockStores } from './stores';
+import { mockTemplates } from './templates';
 
 const generatePhotoUrl = (seed: string, angle: string) => {
   const angleMap: Record<string, string> = {
-    '正面': 'front',
-    '侧面45°': 'side45',
-    '侧面90°': 'side90',
+    '正面位': 'front',
+    '正面闭眼位': 'front_closed',
+    '正面睁眼位': 'front_open',
+    '侧面45°位': 'side45',
+    '侧面90°位': 'side90',
     '仰头位': 'up',
     '低头位': 'down',
     '斜面位': 'oblique',
+    '向上注视位': 'up_gaze',
+    '双手上举位': 'hands_up',
   };
-  const key = angleMap[angle] || angle;
+  const key = angleMap[angle] || 'front';
   return `https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=medical%20facial%20${key}%20view%20clinical%20photo%20neutral%20background%20professional&image_size=square_hd`;
 };
 
@@ -28,34 +33,30 @@ const generatePhoto = (caseId: string, angle: string, node: string, idx: number)
 
 const patientNames = ['王*婷', '李*涵', '张*雯', '刘*菲', '陈*雅', '杨*欣', '黄*妍', '赵*晨', '周*悦', '吴*琪', '徐*歆', '孙*瑶'];
 const doctorNames = ['李明远', '张志华', '王建国', '陈晓峰', '刘德伟', '赵文博'];
-const projectNames = [
-  '鼻综合整形',
-  '眼部综合',
-  '假体隆胸',
-  '自体脂肪填充',
-  '面部线雕',
-  '双眼皮修复',
-  '下颌角整形',
-  '硅胶隆鼻',
-  '玻尿酸填充',
-  '热玛吉',
-];
-const angles = ['正面', '侧面45°', '侧面90°', '仰头位'];
-const nodes = ['术前', '术后1天', '术后7天', '术后1个月', '术后3个月'];
 
 const generateCase = (id: string, storeIdx: number): CaseItem => {
   const store = mockStores[storeIdx % mockStores.length];
-  const project = projectNames[parseInt(id.slice(-3)) % projectNames.length];
+  const templateIdx = parseInt(id.slice(-3)) % mockTemplates.length;
+  const template = mockTemplates[templateIdx];
+  const project = template.projectName;
   const patient = patientNames[parseInt(id.slice(-3)) % patientNames.length];
   const doctor = doctorNames[parseInt(id.slice(-3)) % doctorNames.length];
   
   const photos: Photo[] = [];
-  const photoCount = 4 + (parseInt(id.slice(-2)) % 4);
+  const completenessSeed = parseInt(id.slice(-2));
   
-  for (let i = 0; i < photoCount; i++) {
-    const angle = angles[i % angles.length];
-    const node = nodes[Math.floor(i / angles.length) % nodes.length];
-    photos.push(generatePhoto(id, angle, node, i));
+  const angleCount = template.angles.length - (completenessSeed % 3 === 0 ? 1 : 0);
+  const nodeCount = template.followupNodes.length - (completenessSeed % 4 === 0 ? 1 : 0);
+  
+  const selectedAngles = template.angles.slice(0, Math.max(2, angleCount));
+  const selectedNodes = template.followupNodes.slice(0, Math.max(2, nodeCount));
+  
+  let photoIdx = 0;
+  for (const node of selectedNodes) {
+    for (const angle of selectedAngles) {
+      photos.push(generatePhoto(id, angle.name, node.name, photoIdx));
+      photoIdx++;
+    }
   }
   
   const statusSeed = parseInt(id.slice(-2));
@@ -77,6 +78,7 @@ const generateCase = (id: string, storeIdx: number): CaseItem => {
     status,
     hasAuthorization: statusSeed % 3 !== 0,
     hasRecoveryPhotos: statusSeed % 4 === 0,
+    isMasked: false,
     createdAt: `2026-06-${(parseInt(id.slice(-2)) % 20) + 10} 10:30:00`,
   };
 };

@@ -20,12 +20,25 @@ import { classNames, formatPercent } from '@/utils';
 const CHART_COLORS = ['#0F4C5C', '#3A91A2', '#D4A574', '#E8923C', '#2D8A53', '#C94A4A', '#6B7280', '#ADB5BD'];
 
 export default function Reports() {
-  const { storeRankings, doctorRankings, monthlyReport } = useAppStore();
+  const { storeRankings, doctorRankings, monthlyReport, generateReportFile } = useAppStore();
   const [activeTab, setActiveTab] = useState<'ranking' | 'report'>('ranking');
   const [rankType, setRankType] = useState<'store' | 'doctor'>('store');
   const [selectedMonth, setSelectedMonth] = useState('2026-06');
 
   const rankings = rankType === 'store' ? storeRankings : doctorRankings;
+
+  const handleExportReport = () => {
+    const { content, filename } = generateReportFile(selectedMonth);
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const getRankBadge = (rank: number) => {
     if (rank === 1) return 'bg-accent-400 text-white';
@@ -60,7 +73,10 @@ export default function Reports() {
             </select>
             <ChevronDown className="w-4 h-4 text-ink-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
-          <button className="btn-primary flex items-center gap-2">
+          <button
+            onClick={handleExportReport}
+            className="btn-primary flex items-center gap-2"
+          >
             <Download className="w-4 h-4" />
             导出简报
           </button>
